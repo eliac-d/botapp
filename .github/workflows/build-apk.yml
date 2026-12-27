@@ -82,32 +82,9 @@ jobs:
           echo "=== AndroidManifest.xml antes ==="
           cat "$MANIFEST"
 
-          cat <<'EOF' > /tmp/patch_manifest.py
-import re
-from pathlib import Path
-
-manifest_path = Path("android/app/src/main/AndroidManifest.xml")
-content = manifest_path.read_text(encoding="utf-8")
-
-meta_block = (
-    '        <meta-data\n'
-    '            android:name="flutterEmbedding"\n'
-    '            android:value="2" />\n'
-)
-
-if 'android:name="flutterEmbedding"' in content:
-    content = re.sub(
-        r'<meta-data\s+android:name="flutterEmbedding"\s+android:value="[^"]*"\s*/?>',
-        '<meta-data android:name="flutterEmbedding" android:value="2" />',
-        content,
-    )
-else:
-    if "</application>" in content:
-        content = content.replace("</application>", meta_block + "    </application>", 1)
-
-manifest_path.write_text(content, encoding="utf-8")
-EOF
-          python3 /tmp/patch_manifest.py
+          if ! grep -q 'flutterEmbedding' "$MANIFEST"; then
+            sed -i 's|</application>|        <meta-data android:name="flutterEmbedding" android:value="2" />\n    </application>|' "$MANIFEST"
+          fi
 
           echo "=== AndroidManifest.xml después ==="
           cat "$MANIFEST"
