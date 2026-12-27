@@ -64,23 +64,39 @@ jobs:
           flutter --version
           flutter precache --android
 
-      - name: Clean stale dixlat kotlin folder and audit v1 embedding
+      - name: Clean stale dixlat folder and audit Android v2 embedding
         run: |
           rm -rf android/app/src/main/kotlin/com/dixlat
           if grep -rn "dixlat" android/ lib/ 2>/dev/null; then
             echo "Error: se encontraron referencias a dixlat; usa dix-bot / dixbot."
             exit 1
           fi
-          echo "Listando archivos en android/app/src:"
+
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          echo "=== AndroidManifest.xml actual ==="
+          cat "$MANIFEST"
+
+          if ! grep -q 'name="flutterEmbedding"' "$MANIFEST"; then
+            echo "Insertando flutterEmbedding=2 en $MANIFEST"
+            python3 - <<'PY'
+from pathlib import Path
+p = Path("android/app/src/main/AndroidManifest.xml")
+txt = p.read_text(encoding="utf-8")
+target = "</application>"
+meta = '        <meta-data\n            android:name="flutterEmbedding"\n            android:value="2" />\n    ' + target
+if target in txt:
+    p.write_text(txt.replace(target, meta, 1), encoding="utf-8")
+PY
+          fi
+
+          echo "=== Archivos en android/app/src ==="
           find android/app/src -type f
-          echo "Buscando referencias a Android v1 embedding:"
-          grep -rnE "io\.flutter\.app\.|registrarFor\(|PluginRegistry|getFlutterEngine" android/app/src || true
 
       - name: Install Flutter dependencies
         run: flutter pub get
 
       - name: Build release APK (arm64-v8a)
-        run: flutter build apk --release --target-platform android-arm64
+        run: flutter build apk --release --target-platform android-arm64 -v
 
       - name: Prepare APK artifact name
         run: |
