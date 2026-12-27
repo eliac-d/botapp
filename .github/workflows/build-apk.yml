@@ -64,7 +64,7 @@ jobs:
           flutter --version
           flutter precache --android
 
-      - name: Fix Android v2 embedding and inspect sources
+      - name: Clean stale Android v1 files and audit project
         run: |
           rm -rf android/app/src/main/kotlin/com/dixlat
           find android/app/src -name "MainActivity.java" -delete
@@ -72,9 +72,6 @@ jobs:
             echo "Error: se encontraron referencias a dixlat; usa dix-bot / dixbot."
             exit 1
           fi
-
-          echo "=== Todos los AndroidManifest.xml ==="
-          find android -name "AndroidManifest.xml" -print -exec head -n 80 {} +
 
           echo "=== Archivos en android/app/src ==="
           find android/app/src -type f
@@ -89,14 +86,49 @@ jobs:
             }' "$MANIFEST" > "${MANIFEST}.tmp" && mv "${MANIFEST}.tmp" "$MANIFEST"
           fi
 
-          echo "=== Verificando flutterEmbedding ==="
-          grep -rn "flutterEmbedding" android/ || true
-
       - name: Install Flutter dependencies
         run: flutter pub get
 
-      - name: Build release APK (arm64-v8a)
-        run: flutter build apk --release --target-platform android-arm64 -v
+      - name: Build release APK (arm64-v8a) with v2 embedding recovery
+        run: |
+          set +e
+          flutter build apk --release --target-platform android-arm64 -v | tee /tmp/flutter_build.log
+          BUILD_STATUS=${PIPESTATUS[0]}
+          set -e
+
+          if [ "$BUILD_STATUS" -ne 0 ] && grep -q "deleted Android v1 embedding" /tmp/flutter_build.log; then
+            echo "Detectado bloqueo v1 embedding; respaldando fuentes nativas de dix-bot y reparando andamiaje Android..."
+            mkdir -p /tmp/dixbot_backup/kotlin
+            cp -R android/app/src/main/kotlin/com/dixbot/kiritibot/. /tmp/dixbot_backup/kotlin/ 2>/dev/null || true
+            cp android/app/src/main/AndroidManifest.xml /tmp/dixbot_backup/AndroidManifest.xml 2>/dev/null || true
+            cp android/app/build.gradle.kts /tmp/dixbot_backup/build.gradle.kts 2>/dev/null || true
+
+            flutter create --platforms=android --org com.dixbot --project-name dix_bot .
+
+            mkdir -p android/app/src/main/kotlin/com/dixbot/kiritibot
+            cp -R /tmp/dixbot_backup/kotlin/. android/app/src/main/kotlin/com/dixbot/kiritibot/ 2>/dev/null || true
+            if [ -f /tmp/dixbot_backup/AndroidManifest.xml ]; then
+              cp /tmp/dixbot_backup/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+            fi
+            if [ -f /tmp/dixbot_backup/build.gradle.kts ]; then
+              cp /tmp/dixbot_backup/build.gradle.kts android/app/build.gradle.kts
+            fi
+
+            MANIFEST="android/app/src/main/AndroidManifest.xml"
+            if [ -f "$MANIFEST" ] && ! grep -q 'flutterEmbedding' "$MANIFEST"; then
+              awk '{
+                if ($0 ~ /<\/application>/) {
+                  print "        <meta-data android:name=\"flutterEmbedding\" android:value=\"2\" />"
+                }
+                print $0
+              }' "$MANIFEST" > "${MANIFEST}.tmp" && mv "${MANIFEST}.tmp" "$MANIFEST"
+            fi
+
+            flutter pub get
+            flutter build apk --release --target-platform android-arm64 -v
+          elif [ "$BUILD_STATUS" -ne 0 ]; then
+            exit "$BUILD_STATUS"
+          fi
 
       - name: Prepare APK artifact name
         run: |
