@@ -78,15 +78,7 @@ jobs:
 
           if ! grep -q 'name="flutterEmbedding"' "$MANIFEST"; then
             echo "Insertando flutterEmbedding=2 en $MANIFEST"
-            python3 - <<'PY'
-from pathlib import Path
-p = Path("android/app/src/main/AndroidManifest.xml")
-txt = p.read_text(encoding="utf-8")
-target = "</application>"
-meta = '        <meta-data\n            android:name="flutterEmbedding"\n            android:value="2" />\n    ' + target
-if target in txt:
-    p.write_text(txt.replace(target, meta, 1), encoding="utf-8")
-PY
+            python3 -c 'from pathlib import Path; p = Path("android/app/src/main/AndroidManifest.xml"); txt = p.read_text(encoding="utf-8"); target = "</application>"; meta = "        <meta-data\n            android:name=\"flutterEmbedding\"\n            android:value=\"2\" />\n    " + target; p.write_text(txt.replace(target, meta, 1), encoding="utf-8") if target in txt else None'
           fi
 
           echo "=== Archivos en android/app/src ==="
