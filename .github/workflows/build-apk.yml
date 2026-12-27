@@ -33,11 +33,33 @@ jobs:
           distribution: "temurin"
           java-version: "17"
 
-      - name: Setup Flutter
-        uses: subositos/flutter-action@v2
+      - name: Cache Flutter SDK and pub cache
+        uses: actions/cache@v4
         with:
-          channel: "stable"
-          cache: true
+          path: |
+            /opt/flutter
+            ~/.pub-cache
+          key: flutter-sdk-stable-linux-${{ hashFiles('pubspec.lock') }}-${{ runner.os }}
+          restore-keys: |
+            flutter-sdk-stable-linux-
+
+      - name: Install Flutter SDK (stable)
+        run: |
+          if [ ! -x "/opt/flutter/bin/flutter" ]; then
+            sudo rm -rf /opt/flutter
+            FLUTTER_ARCHIVE="flutter_linux_3.24.5-stable.tar.xz"
+            curl -fsSL "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/${FLUTTER_ARCHIVE}" -o "/tmp/${FLUTTER_ARCHIVE}"
+            sudo mkdir -p /opt/flutter
+            sudo tar -xf "/tmp/${FLUTTER_ARCHIVE}" -C /opt
+          fi
+          echo "/opt/flutter/bin" >> "$GITHUB_PATH"
+          echo "/opt/flutter/bin/cache/dart-sdk/bin" >> "$GITHUB_PATH"
+          sudo git config --system --add safe.directory /opt/flutter
+
+      - name: Verify Flutter environment
+        run: |
+          flutter --version
+          flutter precache --android
 
       - name: Verify no leftover dixlat package reference
         run: |
