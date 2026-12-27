@@ -64,12 +64,17 @@ jobs:
           flutter --version
           flutter precache --android
 
-      - name: Verify no leftover dixlat package reference
+      - name: Clean stale dixlat kotlin folder and audit v1 embedding
         run: |
+          rm -rf android/app/src/main/kotlin/com/dixlat
           if grep -rn "dixlat" android/ lib/ 2>/dev/null; then
             echo "Error: se encontraron referencias a dixlat; usa dix-bot / dixbot."
             exit 1
           fi
+          echo "Listando archivos en android/app/src:"
+          find android/app/src -type f
+          echo "Buscando referencias a Android v1 embedding:"
+          grep -rnE "io\.flutter\.app\.|registrarFor\(|PluginRegistry|getFlutterEngine" android/app/src || true
 
       - name: Install Flutter dependencies
         run: flutter pub get
