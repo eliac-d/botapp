@@ -67,7 +67,10 @@ jobs:
       - name: Clean stale Android v1 files and audit project
         run: |
           rm -rf android/app/src/main/kotlin/com/dixlat
+          rm -rf android/app/src/main/java
+          rm -f android/app/build.gradle
           find android/app/src -name "MainActivity.java" -delete
+
           if grep -rn "dixlat" android/ lib/ 2>/dev/null; then
             echo "Error: se encontraron referencias a dixlat; usa dix-bot / dixbot."
             exit 1
@@ -86,15 +89,19 @@ jobs:
             }' "$MANIFEST" > "${MANIFEST}.tmp" && mv "${MANIFEST}.tmp" "$MANIFEST"
           fi
 
+          echo "=== AndroidManifest.xml ==="
+          cat "$MANIFEST"
+
       - name: Install Flutter dependencies
         run: flutter pub get
 
       - name: Build release APK (arm64-v8a) with v2 embedding recovery
         run: |
           set +e
-          flutter build apk --release --target-platform android-arm64 -v | tee /tmp/flutter_build.log
-          BUILD_STATUS=${PIPESTATUS[0]}
+          flutter build apk --release --target-platform android-arm64 -v > /tmp/flutter_build.log 2>&1
+          BUILD_STATUS=$?
           set -e
+          cat /tmp/flutter_build.log
 
           if [ "$BUILD_STATUS" -ne 0 ] && grep -q "deleted Android v1 embedding" /tmp/flutter_build.log; then
             echo "Detectado bloqueo v1 embedding; respaldando fuentes nativas de dix-bot y reparando andamiaje Android..."
