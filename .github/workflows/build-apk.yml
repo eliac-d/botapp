@@ -64,7 +64,7 @@ jobs:
           flutter --version
           flutter precache --android
 
-      - name: Clean stale Android v1 files and verify v2 embedding
+      - name: Fix Android v2 embedding and inspect sources
         run: |
           rm -rf android/app/src/main/kotlin/com/dixlat
           find android/app/src -name "MainActivity.java" -delete
@@ -73,13 +73,24 @@ jobs:
             exit 1
           fi
 
+          echo "=== Todos los AndroidManifest.xml ==="
+          find android -name "AndroidManifest.xml" -print -exec head -n 80 {} +
+
           echo "=== Archivos en android/app/src ==="
           find android/app/src -type f
 
           MANIFEST="android/app/src/main/AndroidManifest.xml"
-          if ! grep -q 'flutterEmbedding' "$MANIFEST"; then
-            sed -i 's|</application>|        <meta-data android:name="flutterEmbedding" android:value="2" />\n    </application>|' "$MANIFEST"
+          if [ -f "$MANIFEST" ] && ! grep -q 'flutterEmbedding' "$MANIFEST"; then
+            awk '{
+              if ($0 ~ /<\/application>/) {
+                print "        <meta-data android:name=\"flutterEmbedding\" android:value=\"2\" />"
+              }
+              print $0
+            }' "$MANIFEST" > "${MANIFEST}.tmp" && mv "${MANIFEST}.tmp" "$MANIFEST"
           fi
+
+          echo "=== Verificando flutterEmbedding ==="
+          grep -rn "flutterEmbedding" android/ || true
 
       - name: Install Flutter dependencies
         run: flutter pub get
