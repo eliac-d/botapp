@@ -64,9 +64,10 @@ jobs:
           flutter --version
           flutter precache --android
 
-      - name: Clean stale dixlat folder and audit Android v2 embedding
+      - name: Clean stale Android v1 files and verify v2 embedding
         run: |
           rm -rf android/app/src/main/kotlin/com/dixlat
+          find android/app/src -name "MainActivity.java" -delete
           if grep -rn "dixlat" android/ lib/ 2>/dev/null; then
             echo "Error: se encontraron referencias a dixlat; usa dix-bot / dixbot."
             exit 1
@@ -75,19 +76,10 @@ jobs:
           echo "=== Archivos en android/app/src ==="
           find android/app/src -type f
 
-          echo "=== Buscando referencias v1 en fuentes ==="
-          grep -rnE "io\.flutter\.app\.|registrarFor\(|PluginRegistry" android/app/src || true
-
           MANIFEST="android/app/src/main/AndroidManifest.xml"
-          echo "=== AndroidManifest.xml antes ==="
-          cat "$MANIFEST"
-
           if ! grep -q 'flutterEmbedding' "$MANIFEST"; then
             sed -i 's|</application>|        <meta-data android:name="flutterEmbedding" android:value="2" />\n    </application>|' "$MANIFEST"
           fi
-
-          echo "=== AndroidManifest.xml después ==="
-          cat "$MANIFEST"
 
       - name: Install Flutter dependencies
         run: flutter pub get
