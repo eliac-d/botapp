@@ -76,6 +76,11 @@ jobs:
             exit 1
           fi
 
+          KT_DIR="android/app/src/main/kotlin/com/dixbot/kiritibot"
+          test -f "${KT_DIR}/MainActivity.kt" || { echo "Falta MainActivity.kt"; exit 1; }
+          test -f "${KT_DIR}/BotForegroundService.kt" || { echo "Falta BotForegroundService.kt"; exit 1; }
+          grep -q "dix.bot/runtime" "${KT_DIR}/MainActivity.kt" || { echo "Falta canal dix.bot/runtime"; exit 1; }
+
           echo "=== Archivos en android/app/src ==="
           find android/app/src -type f
 
