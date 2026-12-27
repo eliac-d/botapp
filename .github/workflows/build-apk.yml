@@ -72,17 +72,45 @@ jobs:
             exit 1
           fi
 
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          echo "=== AndroidManifest.xml actual ==="
-          cat "$MANIFEST"
-
-          if ! grep -q 'name="flutterEmbedding"' "$MANIFEST"; then
-            echo "Insertando flutterEmbedding=2 en $MANIFEST"
-            python3 -c 'from pathlib import Path; p = Path("android/app/src/main/AndroidManifest.xml"); txt = p.read_text(encoding="utf-8"); target = "</application>"; meta = "        <meta-data\n            android:name=\"flutterEmbedding\"\n            android:value=\"2\" />\n    " + target; p.write_text(txt.replace(target, meta, 1), encoding="utf-8") if target in txt else None'
-          fi
-
           echo "=== Archivos en android/app/src ==="
           find android/app/src -type f
+
+          echo "=== Buscando referencias v1 en fuentes ==="
+          grep -rnE "io\.flutter\.app\.|registrarFor\(|PluginRegistry" android/app/src || true
+
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          echo "=== AndroidManifest.xml antes ==="
+          cat "$MANIFEST"
+
+          cat <<'EOF' > /tmp/patch_manifest.py
+import re
+from pathlib import Path
+
+manifest_path = Path("android/app/src/main/AndroidManifest.xml")
+content = manifest_path.read_text(encoding="utf-8")
+
+meta_block = (
+    '        <meta-data\n'
+    '            android:name="flutterEmbedding"\n'
+    '            android:value="2" />\n'
+)
+
+if 'android:name="flutterEmbedding"' in content:
+    content = re.sub(
+        r'<meta-data\s+android:name="flutterEmbedding"\s+android:value="[^"]*"\s*/?>',
+        '<meta-data android:name="flutterEmbedding" android:value="2" />',
+        content,
+    )
+else:
+    if "</application>" in content:
+        content = content.replace("</application>", meta_block + "    </application>", 1)
+
+manifest_path.write_text(content, encoding="utf-8")
+EOF
+          python3 /tmp/patch_manifest.py
+
+          echo "=== AndroidManifest.xml después ==="
+          cat "$MANIFEST"
 
       - name: Install Flutter dependencies
         run: flutter pub get
