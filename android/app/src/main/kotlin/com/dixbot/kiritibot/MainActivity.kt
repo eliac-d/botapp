@@ -106,6 +106,10 @@ class MainActivity : FlutterActivity() {
                         startService(intent)
                         result.success(null)
                     }
+                    "sendInput" -> {
+                        val text = call.argument<String>("text") ?: ""
+                        result.success(BotForegroundService.sendInput(text))
+                    }
                     "isRunning" -> {
                         result.success(BotForegroundService.isRunning)
                     }
