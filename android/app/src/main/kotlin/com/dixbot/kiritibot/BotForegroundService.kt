@@ -142,7 +142,7 @@ class BotForegroundService : Service() {
                     processRef = proc
 
                     BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
-                        var line: String?
+                        var line: String? = null
                         while (shouldRun && reader.readLine().also { line = it } != null) {
                             BotLogBus.emit(line ?: "")
                         }
