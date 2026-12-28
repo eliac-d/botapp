@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -46,6 +47,7 @@ class BotForegroundService : Service() {
         var isRunning: Boolean = false
     }
 
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var wakeLock: PowerManager.WakeLock? = null
     private var workerThread: Thread? = null
     private var processRef: Process? = null
@@ -57,13 +59,18 @@ class BotForegroundService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 stopBotProcess()
-                stopForeground(STOP_FOREGROUND_REMOVE)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                } else {
+                    @Suppress("DEPRECATION")
+                    stopForeground(true)
+                }
                 stopSelf()
                 return START_NOT_STICKY
             }
             ACTION_START, null -> {
                 createNotificationChannel()
-                startForeground(NOTIFICATION_ID, buildNotification("Iniciando sistema de automatización..."))
+                startForegroundCompat("Iniciando sistema de automatización...")
                 acquireWakeLock()
 
                 val runtimeRoot = intent?.getStringExtra(EXTRA_RUNTIME_ROOT) ?: ""
@@ -78,6 +85,19 @@ class BotForegroundService : Service() {
             }
         }
         return START_STICKY
+    }
+
+    private fun startForegroundCompat(text: String) {
+        val notification = buildNotification(text)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
     }
 
     private fun launchSupervisor(
@@ -114,14 +134,16 @@ class BotForegroundService : Service() {
                     val pb = ProcessBuilder(nodeFile.absolutePath, entryFile.absolutePath)
                     pb.directory(workDir)
                     pb.redirectErrorStream(true)
-                    pb.environment()["BOT_DATA_DIR"] = dataDir
+                    if (dataDir.isNotEmpty()) {
+                        pb.environment()["BOT_DATA_DIR"] = dataDir
+                    }
 
                     val proc = pb.start()
                     processRef = proc
 
                     BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
                         var line: String?
-                        while (reader.readLine().also { line = it } != null) {
+                        while (shouldRun && reader.readLine().also { line = it } != null) {
                             BotLogBus.emit(line ?: "")
                         }
                     }
@@ -129,7 +151,11 @@ class BotForegroundService : Service() {
                     val exitCode = proc.waitFor()
                     BotLogBus.emit("[SUPERVISOR] Proceso terminado con código $exitCode")
                 } catch (e: Exception) {
-                    BotLogBus.emit("[SUPERVISOR] Excepción: ${e.message}")
+                    if (shouldRun) {
+                        BotLogBus.emit("[SUPERVISOR] Excepción: ${e.message}")
+                    }
+                } finally {
+                    processRef = null
                 }
 
                 if (!shouldRun) break
@@ -153,12 +179,12 @@ class BotForegroundService : Service() {
 
     private fun stopBotProcess() {
         shouldRun = false
+        isRunning = false
         try {
             processRef?.destroyForcibly()
         } catch (_: Exception) {
         }
         processRef = null
-        isRunning = false
         releaseWakeLock()
         BotLogBus.emit("[SUPERVISOR] Bot detenido por el usuario.")
     }
@@ -230,8 +256,11 @@ class BotForegroundService : Service() {
     }
 
     private fun updateNotification(text: String) {
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        manager.notify(NOTIFICATION_ID, buildNotification(text))
+        mainHandler.post {
+            createNotificationChannel()
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.notify(NOTIFICATION_ID, buildNotification(text))
+        }
     }
 
     override fun onDestroy() {
