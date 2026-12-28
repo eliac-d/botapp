@@ -77,6 +77,7 @@ jobs:
           test -n "$KEY_PASSWORD"
           mkdir -p android/app
           echo "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > android/app/upload-keystore.jks
+          keytool -list -keystore android/app/upload-keystore.jks -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS"
           cat <<EOF > android/key.properties
           storePassword=${KEYSTORE_PASSWORD}
           keyPassword=${KEY_PASSWORD}
@@ -86,53 +87,40 @@ jobs:
 
       - name: Restore Android v2 scaffolding and verify Kotlin sources
         run: |
-          rm -rf android/app/src/main/kotlin/com/dixlat
-          rm -rf android/app/src/main/java
-          rm -f android/app/build.gradle
-          find android/app/src -name "MainActivity.java" -delete
-
           mkdir -p /tmp/dixbot_keep/kotlin
-          cp -R android/app/src/main/kotlin/com/dixbot/kiritibot/. /tmp/dixbot_keep/kotlin/ 2>/dev/null || true
-          cp android/app/src/main/AndroidManifest.xml /tmp/dixbot_keep/AndroidManifest.xml 2>/dev/null || true
-          cp android/app/build.gradle.kts /tmp/dixbot_keep/build.gradle.kts 2>/dev/null || true
-          cp android/app/upload-keystore.jks /tmp/dixbot_keep/upload-keystore.jks 2>/dev/null || true
-          cp android/key.properties /tmp/dixbot_keep/key.properties 2>/dev/null || true
+          cp -R android/app/src/main/kotlin/com/dixbot/kiritibot/. /tmp/dixbot_keep/kotlin/
+          cp android/app/src/main/AndroidManifest.xml /tmp/dixbot_keep/AndroidManifest.xml
+          cp android/app/build.gradle /tmp/dixbot_keep/build.gradle
 
           flutter create --platforms=android --org com.dixbot --project-name dix_bot .
 
+          rm -rf android/app/src/main/kotlin/com/dixbot/dix_bot
+          rm -rf android/app/src/main/kotlin/com/dixlat
+          rm -f android/app/build.gradle.kts
+
           mkdir -p android/app/src/main/kotlin/com/dixbot/kiritibot
-          cp -R /tmp/dixbot_keep/kotlin/. android/app/src/main/kotlin/com/dixbot/kiritibot/ 2>/dev/null || true
-          test -f /tmp/dixbot_keep/AndroidManifest.xml && cp /tmp/dixbot_keep/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
-          test -f /tmp/dixbot_keep/build.gradle.kts && cp /tmp/dixbot_keep/build.gradle.kts android/app/build.gradle.kts
-          test -f /tmp/dixbot_keep/upload-keystore.jks && cp /tmp/dixbot_keep/upload-keystore.jks android/app/upload-keystore.jks
-          test -f /tmp/dixbot_keep/key.properties && cp /tmp/dixbot_keep/key.properties android/key.properties
+          cp -R /tmp/dixbot_keep/kotlin/. android/app/src/main/kotlin/com/dixbot/kiritibot/
+          cp /tmp/dixbot_keep/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+          cp /tmp/dixbot_keep/build.gradle android/app/build.gradle
 
           KT_DIR="android/app/src/main/kotlin/com/dixbot/kiritibot"
           test -f "${KT_DIR}/MainActivity.kt"
           test -f "${KT_DIR}/BotForegroundService.kt"
           grep -q "dix.bot/runtime" "${KT_DIR}/MainActivity.kt"
 
-          python3 - <<'PY'
-          import pathlib, xml.etree.ElementTree as ET
-          manifest = pathlib.Path("android/app/src/main/AndroidManifest.xml")
-          tree = ET.parse(manifest)
-          root = tree.getroot()
-          app = root.find("application")
-          assert app is not None
-          found = False
-          for meta in app.findall("meta-data"):
-              if meta.attrib.get("{http://schemas.android.com/apk/res/android}name") == "flutterEmbedding":
-                  assert meta.attrib.get("{http://schemas.android.com/apk/res/android}value") == "2"
-                  found = True
-          assert found
-          print("XML OK")
-          PY
-
       - name: Install Flutter dependencies
         run: flutter pub get
 
       - name: Build release APK (arm64-v8a)
-        run: flutter build apk --release --target-platform android-arm64 -v
+        run: flutter build apk --release --target-platform android-arm64 --build-number=${{ github.run_number }}
+
+      - name: Verify package and signature
+        run: |
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+          BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n1)"
+          "$BUILD_TOOLS/aapt" dump badging "$APK" | grep "package: name='com.dixbot.kiritibot'"
+          "$BUILD_TOOLS/apksigner" verify --print-certs "$APK" | tee /tmp/certs.txt
+          if grep -q "Android Debug" /tmp/certs.txt; then exit 1; fi
 
       - name: Prepare APK artifact name
         run: |
