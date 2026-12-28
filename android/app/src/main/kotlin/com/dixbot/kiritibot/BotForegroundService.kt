@@ -13,19 +13,22 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.system.Os
+import android.system.OsConstants
 import androidx.core.app.NotificationCompat
 import io.flutter.plugin.common.EventChannel
-import java.io.BufferedReader
 import java.io.File
-import java.io.InputStreamReader
 
 object BotLogBus {
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val ansi = Regex("\u001B\\[[0-9;?]*[A-Za-z]")
     var sink: EventChannel.EventSink? = null
 
     fun emit(line: String) {
+        val clean = line.replace(ansi, "")
+        if (clean.isNotEmpty() && clean[0] in '\u2800'..'\u28FF') return
         mainHandler.post {
-            sink?.success(line)
+            sink?.success(clean)
         }
     }
 }
@@ -45,46 +48,56 @@ class BotForegroundService : Service() {
 
         @Volatile
         var isRunning: Boolean = false
+
+        @Volatile
+        private var processRef: Process? = null
+
+        fun sendInput(text: String): Boolean {
+            val proc = processRef ?: return false
+            return try {
+                proc.outputStream.write((text + "\n").toByteArray())
+                proc.outputStream.flush()
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var wakeLock: PowerManager.WakeLock? = null
     private var workerThread: Thread? = null
-    private var processRef: Process? = null
     @Volatile private var shouldRun = false
+    @Volatile private var generation = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_STOP -> {
-                stopBotProcess()
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                } else {
-                    @Suppress("DEPRECATION")
-                    stopForeground(true)
-                }
-                stopSelf()
-                return START_NOT_STICKY
+        if (intent?.action == ACTION_STOP) {
+            stopBotProcess()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
             }
-            ACTION_START, null -> {
-                createNotificationChannel()
-                startForegroundCompat("Iniciando sistema de automatización...")
-                acquireWakeLock()
-
-                val runtimeRoot = intent?.getStringExtra(EXTRA_RUNTIME_ROOT) ?: ""
-                val nodeBinary = intent?.getStringExtra(EXTRA_NODE_BINARY) ?: "runtime/bin/node"
-                val entry = intent?.getStringExtra(EXTRA_ENTRY) ?: "bot/index.js"
-                val dataDir = intent?.getStringExtra(EXTRA_DATA_DIR) ?: ""
-
-                if (runtimeRoot.isNotEmpty() && !isRunning) {
-                    launchSupervisor(runtimeRoot, nodeBinary, entry, dataDir)
-                }
-                return START_STICKY
-            }
+            stopSelf()
+            return START_NOT_STICKY
         }
-        return START_STICKY
+
+        createNotificationChannel()
+        startForegroundCompat("Iniciando sistema de automatización...")
+        acquireWakeLock()
+
+        val runtimeRoot = intent?.getStringExtra(EXTRA_RUNTIME_ROOT) ?: ""
+        val nodeBinary = intent?.getStringExtra(EXTRA_NODE_BINARY) ?: "runtime/bin/node"
+        val entry = intent?.getStringExtra(EXTRA_ENTRY) ?: "bot/index.js"
+        val dataDir = intent?.getStringExtra(EXTRA_DATA_DIR) ?: ""
+
+        if (runtimeRoot.isNotEmpty() && !isRunning) {
+            launchSupervisor(runtimeRoot, nodeBinary, entry, dataDir)
+        }
+        return START_REDELIVER_INTENT
     }
 
     private fun startForegroundCompat(text: String) {
@@ -100,6 +113,28 @@ class BotForegroundService : Service() {
         }
     }
 
+    private fun isSymlink(file: File): Boolean {
+        return try {
+            OsConstants.S_ISLNK(Os.lstat(file.absolutePath).st_mode)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun persist(workDir: File, dataDir: File, name: String, isDir: Boolean) {
+        val link = File(workDir, name)
+        val target = File(dataDir, name)
+        target.parentFile?.mkdirs()
+        if (isDir) target.mkdirs()
+        if (isSymlink(link)) return
+        if (link.exists()) {
+            link.copyRecursively(target, overwrite = false) { _, _ -> OnErrorAction.SKIP }
+            link.deleteRecursively()
+        }
+        link.parentFile?.mkdirs()
+        Os.symlink(target.absolutePath, link.absolutePath)
+    }
+
     private fun launchSupervisor(
         runtimeRoot: String,
         nodeBinary: String,
@@ -108,43 +143,62 @@ class BotForegroundService : Service() {
     ) {
         shouldRun = true
         isRunning = true
+        val id = ++generation
 
-        workerThread = Thread {
+        val thread = Thread {
             val nodeFile = File(runtimeRoot, nodeBinary)
             val entryFile = File(runtimeRoot, entry)
             val workDir = entryFile.parentFile ?: File(runtimeRoot)
+            val prefix = nodeFile.parentFile?.parentFile ?: File(runtimeRoot)
+            var ready = nodeFile.exists()
 
-            if (!nodeFile.exists()) {
+            if (!ready) {
                 BotLogBus.emit("[ERROR] No existe binario Node en: ${nodeFile.absolutePath}")
-                shouldRun = false
             }
 
-            try {
-                nodeFile.setExecutable(true, true)
-            } catch (_: Exception) {
+            if (ready && dataDir.isNotEmpty()) {
+                try {
+                    persist(workDir, File(dataDir), "sessions", true)
+                    persist(workDir, File(dataDir), "database_data", true)
+                    persist(workDir, File(dataDir), "database/local_db.json", false)
+                } catch (e: Exception) {
+                    BotLogBus.emit("[ERROR] No se pudieron preparar los datos: ${e.message}")
+                    ready = false
+                }
             }
 
             var attempt = 0
-            while (shouldRun) {
+            while (ready && shouldRun && id == generation) {
                 attempt++
                 updateNotification("Activo · Intento #$attempt (${entryFile.name})")
-                BotLogBus.emit("[SUPERVISOR] Arrancando ${nodeFile.absolutePath} ${entryFile.absolutePath}")
+                BotLogBus.emit("[SUPERVISOR] Arrancando ${entryFile.name}")
 
                 try {
-                    val pb = ProcessBuilder(nodeFile.absolutePath, entryFile.absolutePath)
+                    val command = mutableListOf(nodeFile.absolutePath, entryFile.absolutePath)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        command.add(0, "/system/bin/linker64")
+                    }
+                    val pb = ProcessBuilder(command)
                     pb.directory(workDir)
                     pb.redirectErrorStream(true)
+                    val env = pb.environment()
+                    env["LD_LIBRARY_PATH"] = File(prefix, "lib").absolutePath
+                    env["OPENSSL_CONF"] = "/dev/null"
+                    env["SSL_CERT_FILE"] = File(prefix, "etc/tls/cert.pem").absolutePath
+                    env["NODE_EXTRA_CA_CERTS"] = File(prefix, "etc/tls/cert.pem").absolutePath
+                    env["HOME"] = filesDir.absolutePath
+                    env["TMPDIR"] = cacheDir.absolutePath
                     if (dataDir.isNotEmpty()) {
-                        pb.environment()["BOT_DATA_DIR"] = dataDir
+                        env["BOT_DATA_DIR"] = dataDir
                     }
 
                     val proc = pb.start()
                     processRef = proc
 
-                    BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
-                        var line: String? = null
-                        while (shouldRun && reader.readLine().also { line = it } != null) {
-                            BotLogBus.emit(line ?: "")
+                    proc.inputStream.bufferedReader().use { reader ->
+                        while (shouldRun && id == generation) {
+                            val line = reader.readLine() ?: break
+                            BotLogBus.emit(line)
                         }
                     }
 
@@ -154,11 +208,9 @@ class BotForegroundService : Service() {
                     if (shouldRun) {
                         BotLogBus.emit("[SUPERVISOR] Excepción: ${e.message}")
                     }
-                } finally {
-                    processRef = null
                 }
 
-                if (!shouldRun) break
+                if (!shouldRun || id != generation) break
                 val backoffMs = (attempt * 3000L).coerceAtMost(30000L)
                 updateNotification("Reconectando en ${backoffMs / 1000}s...")
                 BotLogBus.emit("[SUPERVISOR] Reintentando en ${backoffMs / 1000}s")
@@ -169,24 +221,27 @@ class BotForegroundService : Service() {
                 }
             }
 
-            isRunning = false
-            releaseWakeLock()
-        }.apply {
-            isDaemon = true
-            start()
+            if (id == generation) {
+                isRunning = false
+                releaseWakeLock()
+            }
         }
+        thread.isDaemon = true
+        workerThread = thread
+        thread.start()
     }
 
     private fun stopBotProcess() {
+        val wasRunning = isRunning
         shouldRun = false
         isRunning = false
-        try {
-            processRef?.destroyForcibly()
-        } catch (_: Exception) {
-        }
+        generation++
+        processRef?.destroy()
         processRef = null
+        workerThread?.interrupt()
+        workerThread = null
         releaseWakeLock()
-        BotLogBus.emit("[SUPERVISOR] Bot detenido por el usuario.")
+        if (wasRunning) BotLogBus.emit("[SUPERVISOR] Bot detenido por el usuario.")
     }
 
     private fun acquireWakeLock() {
@@ -257,7 +312,7 @@ class BotForegroundService : Service() {
 
     private fun updateNotification(text: String) {
         mainHandler.post {
-            createNotificationChannel()
+            if (!isRunning) return@post
             val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             manager.notify(NOTIFICATION_ID, buildNotification(text))
         }
