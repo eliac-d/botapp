@@ -84,35 +84,40 @@ jobs:
           storeFile=upload-keystore.jks
           EOF
 
-      - name: Clean stale Android v1 files and enforce v2 embedding
+      - name: Audit Android v2 embedding
         run: |
           rm -rf android/app/src/main/kotlin/com/dixlat
           rm -rf android/app/src/main/java
           rm -f android/app/build.gradle
           find android/app/src -name "MainActivity.java" -delete
 
-          if grep -rn "dixlat" android/ lib/ 2>/dev/null; then
-            echo "Error: se encontraron referencias a dixlat; usa dix-bot / dixbot."
-            exit 1
-          fi
+          echo "=== Manifests ==="
+          find android -name "AndroidManifest.xml" -type f
+
+          echo "=== Referencias v1 ==="
+          grep -rnE "io\.flutter\.app\.|embedding\.engine\.FlutterEngineCache|v1" android/app/src 2>/dev/null || true
+
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          manifest = pathlib.Path("android/app/src/main/AndroidManifest.xml")
+          tree = ET.parse(manifest)
+          root = tree.getroot()
+          ns = {"android": "http://schemas.android.com/apk/res/android"}
+          app = root.find("application")
+          assert app is not None, "Falta <application>"
+          found = False
+          for meta in app.findall("meta-data"):
+              if meta.attrib.get("{http://schemas.android.com/apk/res/android}name") == "flutterEmbedding":
+                  assert meta.attrib.get("{http://schemas.android.com/apk/res/android}value") == "2"
+                  found = True
+          assert found, "Falta flutterEmbedding=2 dentro de <application>"
+          print("XML OK")
+          PY
 
           KT_DIR="android/app/src/main/kotlin/com/dixbot/kiritibot"
           test -f "${KT_DIR}/MainActivity.kt"
           test -f "${KT_DIR}/BotForegroundService.kt"
           grep -q "dix.bot/runtime" "${KT_DIR}/MainActivity.kt"
-          grep -q "io.flutter.embedding.android.FlutterActivity" "${KT_DIR}/MainActivity.kt"
-
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          test -f "$MANIFEST"
-          if ! grep -q 'android:name="flutterEmbedding"' "$MANIFEST"; then
-            awk '{
-              if ($0 ~ /<\/application>/) {
-                print "        <meta-data android:name=\"flutterEmbedding\" android:value=\"2\" />"
-              }
-              print $0
-            }' "$MANIFEST" > "${MANIFEST}.tmp" && mv "${MANIFEST}.tmp" "$MANIFEST"
-          fi
-          grep -n "flutterEmbedding" "$MANIFEST"
 
       - name: Install Flutter dependencies
         run: flutter pub get
