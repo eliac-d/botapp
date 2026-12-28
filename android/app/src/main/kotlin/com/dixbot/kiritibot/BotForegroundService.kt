@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -66,6 +67,7 @@ class BotForegroundService : Service() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
     private var workerThread: Thread? = null
     @Volatile private var shouldRun = false
     @Volatile private var generation = 0
@@ -244,7 +246,18 @@ class BotForegroundService : Service() {
         if (wasRunning) BotLogBus.emit("[SUPERVISOR] Bot detenido por el usuario.")
     }
 
+    private fun acquireWifiLock() {
+        if (wifiLock?.isHeld == true) return
+        val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+        @Suppress("DEPRECATION")
+        wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "DixBot::WifiLock").apply {
+            setReferenceCounted(false)
+            acquire()
+        }
+    }
+
     private fun acquireWakeLock() {
+        acquireWifiLock()
         if (wakeLock?.isHeld == true) return
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DixBot::WakeLock").apply {
@@ -254,6 +267,13 @@ class BotForegroundService : Service() {
     }
 
     private fun releaseWakeLock() {
+        try {
+            if (wifiLock?.isHeld == true) {
+                wifiLock?.release()
+            }
+        } catch (_: Exception) {
+        }
+        wifiLock = null
         try {
             if (wakeLock?.isHeld == true) {
                 wakeLock?.release()
