@@ -64,6 +64,26 @@ jobs:
           flutter --version
           flutter precache --android
 
+      - name: Configure release signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          test -n "$KEYSTORE_BASE64"
+          test -n "$KEYSTORE_PASSWORD"
+          test -n "$KEY_ALIAS"
+          test -n "$KEY_PASSWORD"
+          mkdir -p android/app
+          echo "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > android/app/upload-keystore.jks
+          cat <<EOF > android/key.properties
+          storePassword=${KEYSTORE_PASSWORD}
+          keyPassword=${KEY_PASSWORD}
+          keyAlias=${KEY_ALIAS}
+          storeFile=upload-keystore.jks
+          EOF
+
       - name: Clean stale Android v1 files and audit project
         run: |
           rm -rf android/app/src/main/kotlin/com/dixlat
@@ -77,70 +97,16 @@ jobs:
           fi
 
           KT_DIR="android/app/src/main/kotlin/com/dixbot/kiritibot"
-          test -f "${KT_DIR}/MainActivity.kt" || { echo "Falta MainActivity.kt"; exit 1; }
-          test -f "${KT_DIR}/BotForegroundService.kt" || { echo "Falta BotForegroundService.kt"; exit 1; }
-          grep -q "dix.bot/runtime" "${KT_DIR}/MainActivity.kt" || { echo "Falta canal dix.bot/runtime"; exit 1; }
-
-          echo "=== Archivos en android/app/src ==="
-          find android/app/src -type f
-
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          if [ -f "$MANIFEST" ] && ! grep -q 'flutterEmbedding' "$MANIFEST"; then
-            awk '{
-              if ($0 ~ /<\/application>/) {
-                print "        <meta-data android:name=\"flutterEmbedding\" android:value=\"2\" />"
-              }
-              print $0
-            }' "$MANIFEST" > "${MANIFEST}.tmp" && mv "${MANIFEST}.tmp" "$MANIFEST"
-          fi
-
-          echo "=== AndroidManifest.xml ==="
-          cat "$MANIFEST"
+          test -f "${KT_DIR}/MainActivity.kt"
+          test -f "${KT_DIR}/BotForegroundService.kt"
+          grep -q "dix.bot/runtime" "${KT_DIR}/MainActivity.kt"
+          grep -q 'flutterEmbedding' android/app/src/main/AndroidManifest.xml
 
       - name: Install Flutter dependencies
         run: flutter pub get
 
-      - name: Build release APK (arm64-v8a) with v2 embedding recovery
-        run: |
-          set +e
-          flutter build apk --release --target-platform android-arm64 -v > /tmp/flutter_build.log 2>&1
-          BUILD_STATUS=$?
-          set -e
-          cat /tmp/flutter_build.log
-
-          if [ "$BUILD_STATUS" -ne 0 ] && grep -q "deleted Android v1 embedding" /tmp/flutter_build.log; then
-            echo "Detectado bloqueo v1 embedding; respaldando fuentes nativas de dix-bot y reparando andamiaje Android..."
-            mkdir -p /tmp/dixbot_backup/kotlin
-            cp -R android/app/src/main/kotlin/com/dixbot/kiritibot/. /tmp/dixbot_backup/kotlin/ 2>/dev/null || true
-            cp android/app/src/main/AndroidManifest.xml /tmp/dixbot_backup/AndroidManifest.xml 2>/dev/null || true
-            cp android/app/build.gradle.kts /tmp/dixbot_backup/build.gradle.kts 2>/dev/null || true
-
-            flutter create --platforms=android --org com.dixbot --project-name dix_bot .
-
-            mkdir -p android/app/src/main/kotlin/com/dixbot/kiritibot
-            cp -R /tmp/dixbot_backup/kotlin/. android/app/src/main/kotlin/com/dixbot/kiritibot/ 2>/dev/null || true
-            if [ -f /tmp/dixbot_backup/AndroidManifest.xml ]; then
-              cp /tmp/dixbot_backup/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
-            fi
-            if [ -f /tmp/dixbot_backup/build.gradle.kts ]; then
-              cp /tmp/dixbot_backup/build.gradle.kts android/app/build.gradle.kts
-            fi
-
-            MANIFEST="android/app/src/main/AndroidManifest.xml"
-            if [ -f "$MANIFEST" ] && ! grep -q 'flutterEmbedding' "$MANIFEST"; then
-              awk '{
-                if ($0 ~ /<\/application>/) {
-                  print "        <meta-data android:name=\"flutterEmbedding\" android:value=\"2\" />"
-                }
-                print $0
-              }' "$MANIFEST" > "${MANIFEST}.tmp" && mv "${MANIFEST}.tmp" "$MANIFEST"
-            fi
-
-            flutter pub get
-            flutter build apk --release --target-platform android-arm64 -v
-          elif [ "$BUILD_STATUS" -ne 0 ]; then
-            exit "$BUILD_STATUS"
-          fi
+      - name: Build release APK (arm64-v8a)
+        run: flutter build apk --release --target-platform android-arm64 -v
 
       - name: Prepare APK artifact name
         run: |
