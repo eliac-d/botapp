@@ -80,33 +80,52 @@ class BotBridgeService {
   static const EventChannel _logChannel = EventChannel('dix.bot/logs');
 
   Stream<String> logStream() {
-    return _logChannel.receiveBroadcastStream().map((event) => event.toString());
+    return _logChannel
+        .receiveBroadcastStream()
+        .map((event) => event.toString())
+        .handleError((_) {});
   }
 
   Future<bool> hasNotificationPermission() async {
-    final res =
-        await _methodChannel.invokeMethod<bool>('hasNotificationPermission');
-    return res ?? false;
+    try {
+      final res =
+          await _methodChannel.invokeMethod<bool>('hasNotificationPermission');
+      return res ?? false;
+    } on PlatformException {
+      return false;
+    }
   }
 
   Future<bool> requestNotificationPermission() async {
-    final res = await _methodChannel
-        .invokeMethod<bool>('requestNotificationPermission');
-    return res ?? false;
+    try {
+      final res = await _methodChannel
+          .invokeMethod<bool>('requestNotificationPermission');
+      return res ?? false;
+    } on PlatformException {
+      return false;
+    }
   }
 
   Future<void> openNotificationSettings() async {
-    await _methodChannel.invokeMethod('openNotificationSettings');
+    try {
+      await _methodChannel.invokeMethod('openNotificationSettings');
+    } on PlatformException {}
   }
 
   Future<bool> isIgnoringBatteryOptimizations() async {
-    final res = await _methodChannel
-        .invokeMethod<bool>('isIgnoringBatteryOptimizations');
-    return res ?? false;
+    try {
+      final res = await _methodChannel
+          .invokeMethod<bool>('isIgnoringBatteryOptimizations');
+      return res ?? false;
+    } on PlatformException {
+      return false;
+    }
   }
 
   Future<void> openBatteryOptimizationSettings() async {
-    await _methodChannel.invokeMethod('openBatteryOptimizationSettings');
+    try {
+      await _methodChannel.invokeMethod('openBatteryOptimizationSettings');
+    } on PlatformException {}
   }
 
   Future<void> startBot({
@@ -124,12 +143,18 @@ class BotBridgeService {
   }
 
   Future<void> stopBot() async {
-    await _methodChannel.invokeMethod('stopBot');
+    try {
+      await _methodChannel.invokeMethod('stopBot');
+    } on PlatformException {}
   }
 
   Future<bool> isRunning() async {
-    final res = await _methodChannel.invokeMethod<bool>('isRunning');
-    return res ?? false;
+    try {
+      final res = await _methodChannel.invokeMethod<bool>('isRunning');
+      return res ?? false;
+    } on PlatformException {
+      return false;
+    }
   }
 }
 
@@ -208,7 +233,10 @@ class BotInstallerService {
         sink.add(chunk);
         if (total > 0) {
           final frac = (received / total).clamp(0.0, 1.0);
-          onProgress(0.05 + frac * 0.65, 'Descargando... ${(frac * 100).toStringAsFixed(0)}%');
+          onProgress(
+            0.05 + frac * 0.65,
+            'Descargando... ${(frac * 100).toStringAsFixed(0)}%',
+          );
         }
       }
       await sink.flush();
@@ -311,6 +339,7 @@ class _BotDashboardScreenState extends State<BotDashboardScreen> {
   bool _batteryIgnored = false;
   bool _botRunning = false;
   bool _busy = false;
+  bool _startupPromptDone = false;
   double _progress = 0.0;
   String _statusText = 'Listo para verificar estado.';
 
@@ -326,7 +355,7 @@ class _BotDashboardScreenState extends State<BotDashboardScreen> {
         }
       });
     });
-    _refreshAll();
+    _bootstrapPermissionsAndState();
   }
 
   @override
@@ -335,17 +364,35 @@ class _BotDashboardScreenState extends State<BotDashboardScreen> {
     super.dispose();
   }
 
-  Future<void> _refreshAll() async {
+  Future<void> _bootstrapPermissionsAndState() async {
+    await _refreshAll(showErrorStatus: false);
+    if (!mounted || _startupPromptDone) return;
+    _startupPromptDone = true;
+
+    if (!_notifGranted) {
+      await _bridge.requestNotificationPermission();
+      await _refreshAll(showErrorStatus: false);
+    }
+    if (!mounted) return;
+    if (!_batteryIgnored) {
+      await _bridge.openBatteryOptimizationSettings();
+      await _refreshAll(showErrorStatus: false);
+    }
+  }
+
+  Future<void> _refreshAll({bool showErrorStatus = true}) async {
     final notif = await _bridge.hasNotificationPermission();
     final battery = await _bridge.isIgnoringBatteryOptimizations();
     final running = await _bridge.isRunning();
     final local = await _installer.readLocalManifest();
 
     BotRelease? remote;
+    String? remoteError;
     try {
       remote = await _installer.fetchLatestRelease();
-    } catch (_) {
+    } catch (e) {
       remote = null;
+      remoteError = e.toString();
     }
 
     if (!mounted) return;
@@ -355,17 +402,40 @@ class _BotDashboardScreenState extends State<BotDashboardScreen> {
       _botRunning = running;
       _localRelease = local;
       _remoteRelease = remote;
-      _statusText = running
-          ? 'Sistema activo con notificación persistente.'
-          : (local != null
-              ? 'Instalado ${local.tag} (detenido).'
-              : 'Bot no instalado.');
+      if (running) {
+        _statusText = 'Sistema activo con notificación persistente.';
+      } else if (showErrorStatus && remoteError != null) {
+        _statusText = 'Aviso: $remoteError';
+      } else if (local != null) {
+        _statusText = 'Instalado ${local.tag} (detenido).';
+      } else {
+        _statusText = 'Bot no instalado.';
+      }
     });
+  }
+
+  Future<bool> _ensurePrerequisitesBeforeAction() async {
+    var notif = await _bridge.hasNotificationPermission();
+    if (!notif) {
+      notif = await _bridge.requestNotificationPermission();
+    }
+    final battery = await _bridge.isIgnoringBatteryOptimizations();
+    await _refreshAll(showErrorStatus: false);
+    if (!mounted) return false;
+
+    if (!notif) {
+      await _showNotificationPreviewDialog();
+      return false;
+    }
+    if (!battery) {
+      await _bridge.openBatteryOptimizationSettings();
+    }
+    return true;
   }
 
   Future<void> _handlePermissionButton() async {
     final granted = await _bridge.requestNotificationPermission();
-    await _refreshAll();
+    await _refreshAll(showErrorStatus: false);
     if (!mounted) return;
     if (!granted) {
       await _showNotificationPreviewDialog();
@@ -439,6 +509,9 @@ class _BotDashboardScreenState extends State<BotDashboardScreen> {
 
   Future<void> _handleInstallBot() async {
     if (_busy) return;
+    final ok = await _ensurePrerequisitesBeforeAction();
+    if (!ok || !mounted) return;
+
     setState(() {
       _busy = true;
       _progress = 0.0;
@@ -477,19 +550,24 @@ class _BotDashboardScreenState extends State<BotDashboardScreen> {
       return;
     }
 
-    if (!_notifGranted) {
-      await _handlePermissionButton();
-    }
+    final ok = await _ensurePrerequisitesBeforeAction();
+    if (!ok || !mounted) return;
 
     final runtimeRoot = await _installer.runtimeDirPath();
     final dataDir = await _installer.dataDirPath();
 
-    await _bridge.startBot(
-      runtimeRoot: runtimeRoot,
-      nodeBinary: manifest.nodeBinary,
-      entry: manifest.entry,
-      dataDir: dataDir,
-    );
+    try {
+      await _bridge.startBot(
+        runtimeRoot: runtimeRoot,
+        nodeBinary: manifest.nodeBinary,
+        entry: manifest.entry,
+        dataDir: dataDir,
+      );
+    } on PlatformException catch (e) {
+      if (!mounted) return;
+      setState(() => _statusText = 'Error al iniciar: ${e.message ?? e.code}');
+      return;
+    }
     await _refreshAll();
   }
 
@@ -508,7 +586,7 @@ class _BotDashboardScreenState extends State<BotDashboardScreen> {
         title: const Text('Kiriti-Bot-MD · Local'),
         actions: [
           IconButton(
-            onPressed: _refreshAll,
+            onPressed: () => _refreshAll(),
             icon: const Icon(Icons.refresh),
             tooltip: 'Actualizar estado',
           ),
