@@ -84,7 +84,7 @@ jobs:
           storeFile=upload-keystore.jks
           EOF
 
-      - name: Clean stale Android v1 files and audit project
+      - name: Clean stale Android v1 files and enforce v2 embedding
         run: |
           rm -rf android/app/src/main/kotlin/com/dixlat
           rm -rf android/app/src/main/java
@@ -100,7 +100,19 @@ jobs:
           test -f "${KT_DIR}/MainActivity.kt"
           test -f "${KT_DIR}/BotForegroundService.kt"
           grep -q "dix.bot/runtime" "${KT_DIR}/MainActivity.kt"
-          grep -q 'flutterEmbedding' android/app/src/main/AndroidManifest.xml
+          grep -q "io.flutter.embedding.android.FlutterActivity" "${KT_DIR}/MainActivity.kt"
+
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          test -f "$MANIFEST"
+          if ! grep -q 'android:name="flutterEmbedding"' "$MANIFEST"; then
+            awk '{
+              if ($0 ~ /<\/application>/) {
+                print "        <meta-data android:name=\"flutterEmbedding\" android:value=\"2\" />"
+              }
+              print $0
+            }' "$MANIFEST" > "${MANIFEST}.tmp" && mv "${MANIFEST}.tmp" "$MANIFEST"
+          fi
+          grep -n "flutterEmbedding" "$MANIFEST"
 
       - name: Install Flutter dependencies
         run: flutter pub get
