@@ -10,6 +10,8 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
+import 'file_explorer.dart';
+
 const String kManifestUrl =
     'https://github.com/eliac-d/dix-bot/releases/latest/download/latest.json';
 
@@ -201,6 +203,7 @@ class Installer {
     if (await staging.exists()) await staging.delete(recursive: true);
     await staging.create(recursive: true);
     await extractBundle(archive.path, staging.path);
+    await ProjectEdits.apply(base, '${staging.path}/bot');
     await dataPath();
 
     final runtime = Directory('$base/runtime');
@@ -417,7 +420,7 @@ class _DashboardState extends State<BotDashboardScreen>
 
   @override
   Widget build(BuildContext context) {
-    const titles = ['Kiriti-Bot-MD', 'Consola', 'Ajustes'];
+    const titles = ['Kiriti-Bot-MD', 'Consola', 'Archivos', 'Ajustes'];
     return Scaffold(
       appBar: AppBar(
         title: Text(titles[_tab],
@@ -447,7 +450,12 @@ class _DashboardState extends State<BotDashboardScreen>
       ),
       body: IndexedStack(
         index: _tab,
-        children: [_home(), _console(), _settings()],
+        children: [
+          _home(),
+          _console(),
+          FileExplorer(active: _tab == 2, version: _local?.tag),
+          _settings(),
+        ],
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,
@@ -457,6 +465,8 @@ class _DashboardState extends State<BotDashboardScreen>
               icon: Icon(Icons.home_rounded), label: 'Inicio'),
           NavigationDestination(
               icon: Icon(Icons.terminal_rounded), label: 'Consola'),
+          NavigationDestination(
+              icon: Icon(Icons.folder_rounded), label: 'Archivos'),
           NavigationDestination(
               icon: Icon(Icons.tune_rounded), label: 'Ajustes'),
         ],
