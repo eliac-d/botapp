@@ -79,7 +79,7 @@ jobs:
           echo "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > android/app/upload-keystore.jks
           cat <<EOF > android/key.properties
           storePassword=${KEYSTORE_PASSWORD}
-          keyPassword=${KEY_PASSWORD}
+          keyPassword=${KEYPASSWORD}
           keyAlias=${KEY_ALIAS}
           storeFile=upload-keystore.jks
           EOF
@@ -91,27 +91,23 @@ jobs:
           rm -f android/app/build.gradle
           find android/app/src -name "MainActivity.java" -delete
 
-          echo "=== Manifests ==="
+          find android -maxdepth 5 -type f | sort
           find android -name "AndroidManifest.xml" -type f
-
-          echo "=== Referencias v1 ==="
-          grep -rnE "io\.flutter\.app\.|embedding\.engine\.FlutterEngineCache|v1" android/app/src 2>/dev/null || true
+          grep -rnE "io\.flutter\.app\.|embedding\.engine\.FlutterEngineCache|v1" android/ 2>/dev/null || true
 
           python3 - <<'PY'
           import pathlib, xml.etree.ElementTree as ET
           manifest = pathlib.Path("android/app/src/main/AndroidManifest.xml")
           tree = ET.parse(manifest)
           root = tree.getroot()
-          ns = {"android": "http://schemas.android.com/apk/res/android"}
           app = root.find("application")
-          assert app is not None, "Falta <application>"
+          assert app is not None
           found = False
           for meta in app.findall("meta-data"):
               if meta.attrib.get("{http://schemas.android.com/apk/res/android}name") == "flutterEmbedding":
                   assert meta.attrib.get("{http://schemas.android.com/apk/res/android}value") == "2"
                   found = True
-          assert found, "Falta flutterEmbedding=2 dentro de <application>"
-          print("XML OK")
+          assert found
           PY
 
           KT_DIR="android/app/src/main/kotlin/com/dixbot/kiritibot"
