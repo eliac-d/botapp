@@ -110,6 +110,21 @@ class MainActivity : FlutterActivity() {
                         val text = call.argument<String>("text") ?: ""
                         result.success(BotForegroundService.sendInput(text))
                     }
+                    "restartBot" -> {
+                        result.success(BotForegroundService.restart())
+                    }
+                    "stats" -> {
+                        result.success(BotStats.snapshot())
+                    }
+                    "openUrl" -> {
+                        val url = call.argument<String>("url") ?: ""
+                        try {
+                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
+                    }
                     "isRunning" -> {
                         result.success(BotForegroundService.isRunning)
                     }
