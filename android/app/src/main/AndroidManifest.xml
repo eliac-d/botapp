@@ -9,7 +9,7 @@
     <application
         android:label="dix-bot"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher"
+        android:icon="@drawable/ic_app"
         android:extractNativeLibs="true">
         <activity
             android:name=".MainActivity"
