@@ -21,6 +21,21 @@ const kLine = Color(0x14FFFFFF);
 const kAccent = Color(0xFFFF7A00);
 const kMuted = Color(0xFF9A9AA5);
 const kGreen = Color(0xFF3DDC97);
+const kWhatsApp = Color(0xFF25D366);
+const kChannelUrl = 'https://whatsapp.com/channel/0029VbC195k9xVJWUtGQ2m29';
+const kSupportUrl =
+    'https://wa.me/50432955554?text=Hola%2C%20necesito%20soporte%20con%20dix-bot';
+const kSteps = ['Descarga', 'Verificación', 'Descompresión', 'Instalación'];
+
+class InstallProgress {
+  final double value;
+  final int step;
+  final String detail;
+
+  const InstallProgress(this.value, this.step, this.detail);
+}
+
+String megabytes(int bytes) => (bytes / 1048576).toStringAsFixed(1);
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -107,15 +122,24 @@ class Bridge {
     }
   }
 
+  Future<Map<String, dynamic>> stats() async {
+    try {
+      return await _method.invokeMapMethod<String, dynamic>('stats') ?? {};
+    } catch (_) {
+      return {};
+    }
+  }
+
   Future<void> call(String name, [Map<String, dynamic>? args]) =>
       _method.invokeMethod(name, args);
 }
 
-Future<void> extractBundle(String archive, String target) =>
+Future<void> extractBundle(String tar, String target, SendPort port) =>
     Isolate.run(() async {
-      final bytes = await File(archive).readAsBytes();
-      final tar = TarDecoder().decodeBytes(GZipDecoder().decodeBytes(bytes));
-      for (final file in tar) {
+      final files = TarDecoder().decodeBytes(await File(tar).readAsBytes());
+      var done = 0;
+      var last = -1;
+      for (final file in files) {
         final path = '$target/${file.name.replaceAll('..', '')}';
         if (file.isFile) {
           final out = File(path);
@@ -123,6 +147,12 @@ Future<void> extractBundle(String archive, String target) =>
           await out.writeAsBytes(file.content as List<int>);
         } else {
           await Directory(path).create(recursive: true);
+        }
+        done++;
+        final percent = done * 100 ~/ files.length;
+        if (percent != last) {
+          last = percent;
+          port.send([done, files.length]);
         }
       }
     });
@@ -159,10 +189,11 @@ class Installer {
   }
 
   Future<void> install(
-      BotRelease release, void Function(double, String) progress) async {
+      BotRelease release, void Function(InstallProgress) progress) async {
     final base = await basePath();
     final archive = File('$base/bundle-${release.version}.tar.gz');
-    progress(0.05, 'Descargando ${release.tag}...');
+    final tar = File('$base/bundle.tar');
+    progress(const InstallProgress(0, 0, 'Conectando...'));
 
     final client = http.Client();
     try {
@@ -173,17 +204,24 @@ class Installer {
       }
       final total = res.contentLength ?? 0;
       var received = 0;
+      final watch = Stopwatch()..start();
+      var shown = -250;
       final sink = archive.openWrite();
       try {
-        await for (final chunk in res.stream) {
+        await sink.addStream(res.stream.map((chunk) {
           received += chunk.length;
-          sink.add(chunk);
-          if (total > 0) {
-            final part = (received / total).clamp(0.0, 1.0);
-            progress(0.05 + part * 0.65,
-                'Descargando... ${(part * 100).toStringAsFixed(0)}%');
+          if (watch.elapsedMilliseconds - shown >= 250) {
+            shown = watch.elapsedMilliseconds;
+            final speed = received * 1000 ~/ (shown + 1);
+            final part = total > 0 ? received / total : 0.0;
+            progress(InstallProgress(
+                part * 0.65,
+                0,
+                '${megabytes(received)} de ${megabytes(total)} MB · '
+                '${megabytes(speed)} MB/s'));
           }
-        }
+          return chunk;
+        }));
       } finally {
         await sink.close();
       }
@@ -191,18 +229,45 @@ class Installer {
       client.close();
     }
 
-    progress(0.75, 'Verificando integridad...');
-    final digest = await sha256.bind(archive.openRead()).first;
+    final size = await archive.length();
+    Stream<List<int>> tracked(double start, double span, int step) {
+      var read = 0;
+      var last = -1;
+      return archive.openRead().map((chunk) {
+        read += chunk.length;
+        final percent = read * 100 ~/ size;
+        if (percent != last) {
+          last = percent;
+          progress(InstallProgress(
+              start + span * read / size, step, '$percent% procesado'));
+        }
+        return chunk;
+      });
+    }
+
+    final digest = await sha256.bind(tracked(0.65, 0.07, 1)).first;
     if (digest.toString() != release.hash) {
       await archive.delete();
       throw Exception('Hash SHA-256 inválido. Instalación cancelada.');
     }
 
-    progress(0.82, 'Descomprimiendo...');
+    await tracked(0.72, 0.10, 2).transform(gzip.decoder).pipe(tar.openWrite());
+
     final staging = Directory('$base/runtime_staging');
     if (await staging.exists()) await staging.delete(recursive: true);
     await staging.create(recursive: true);
-    await extractBundle(archive.path, staging.path);
+    final port = ReceivePort();
+    port.listen((message) {
+      final done = message[0] as int;
+      final total = message[1] as int;
+      progress(InstallProgress(
+          0.82 + 0.16 * done / total, 3, '$done de $total archivos'));
+    });
+    try {
+      await extractBundle(tar.path, staging.path, port.sendPort);
+    } finally {
+      port.close();
+    }
     await ProjectEdits.apply(base, '${staging.path}/bot');
     await dataPath();
 
@@ -214,8 +279,9 @@ class Installer {
     if (await backup.exists()) await backup.delete(recursive: true);
 
     await File('$base/manifest.json').writeAsString(jsonEncode(release.json));
+    await tar.delete();
     await archive.delete();
-    progress(1.0, 'Instalación completada (${release.tag}).');
+    progress(InstallProgress(1, 3, 'Instalación completada (${release.tag}).'));
   }
 }
 
@@ -239,7 +305,9 @@ class _DashboardState extends State<BotDashboardScreen>
   bool _battery = false;
   bool _running = false;
   bool _busy = false;
-  double _progress = 0;
+  InstallProgress _progress = const InstallProgress(0, 0, '');
+  Timer? _timer;
+  Map<String, dynamic> _stats = {};
   int _tab = 0;
   String _status = 'Verificando estado...';
 
@@ -254,13 +322,38 @@ class _DashboardState extends State<BotDashboardScreen>
         if (_logs.length > 300) _logs.removeRange(0, _logs.length - 300);
       });
     });
+    _timer = Timer.periodic(const Duration(seconds: 2), (_) => _poll());
     _bootstrap();
+  }
+
+  Future<void> _poll() async {
+    if (!_running || _busy) return;
+    final stats = await _bridge.stats();
+    final running = await _bridge.flag('isRunning');
+    if (!mounted) return;
+    setState(() {
+      _stats = stats;
+      _running = running;
+    });
+  }
+
+  Future<void> _restart() async {
+    if (!await _bridge.flag('restartBot')) {
+      _notify('El bot no está en ejecución.');
+    }
+  }
+
+  Future<void> _link(String url) async {
+    if (!await _bridge.flag('openUrl', {'url': url})) {
+      _notify('No se pudo abrir el enlace.');
+    }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _sub?.cancel();
+    _timer?.cancel();
     _input.dispose();
     super.dispose();
   }
@@ -362,17 +455,17 @@ class _DashboardState extends State<BotDashboardScreen>
     if (_busy || !await _ready()) return;
     setState(() {
       _busy = true;
-      _progress = 0;
+      _progress = const InstallProgress(0, 0, 'Preparando...');
       _status = 'Consultando última versión...';
     });
     String? error;
     try {
       final release = await _installer.latest();
-      await _installer.install(release, (p, text) {
+      await _installer.install(release, (p) {
         if (!mounted) return;
         setState(() {
           _progress = p;
-          _status = text;
+          _status = 'Instalando ${release.tag}';
         });
       });
       await _refresh();
@@ -485,89 +578,192 @@ class _DashboardState extends State<BotDashboardScreen>
         child: child,
       );
 
-  Widget _version(String label, String value) => Expanded(
+  Widget _stat(IconData icon, String label, String value) => Expanded(
         child: _card(Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(label, style: const TextStyle(color: kMuted, fontSize: 12)),
-            const SizedBox(height: 6),
+            Icon(icon, color: kAccent, size: 22),
+            const SizedBox(height: 10),
             Text(value,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style:
                     const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 2),
+            Text(label, style: const TextStyle(color: kMuted, fontSize: 12)),
           ],
         )),
       );
 
+  Widget _hero() {
+    final color = _running ? kGreen : kAccent;
+    final state = _busy
+        ? 'Instalando'
+        : _running
+            ? (_stats['state'] as String? ?? 'Activo')
+            : 'Detenido';
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(22),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(28),
+        border: Border.all(color: color.withOpacity(0.35)),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [color.withOpacity(0.22), kSurface],
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            Icon(Icons.circle, size: 10, color: color),
+            const SizedBox(width: 8),
+            const Text('DIX SYSTEM',
+                style: TextStyle(
+                    color: kMuted, fontSize: 12, letterSpacing: 3)),
+          ]),
+          const SizedBox(height: 14),
+          Text(state,
+              style:
+                  const TextStyle(fontSize: 30, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 4),
+          Text(_status, style: const TextStyle(color: kMuted)),
+        ],
+      ),
+    );
+  }
+
+  Widget _installCard() => _card(TweenAnimationBuilder<double>(
+        tween: Tween(end: _progress.value),
+        duration: const Duration(milliseconds: 300),
+        builder: (_, value, __) => Column(
+          children: [
+            SizedBox(
+              width: 150,
+              height: 150,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  CircularProgressIndicator(
+                    value: value,
+                    strokeWidth: 10,
+                    strokeCap: StrokeCap.round,
+                    backgroundColor: kLine,
+                  ),
+                  Center(
+                    child: Text('${(value * 100).floor()}%',
+                        style: const TextStyle(
+                            fontSize: 32, fontWeight: FontWeight.w800)),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 18),
+            Text(_progress.detail,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: kMuted)),
+            const SizedBox(height: 14),
+            for (var i = 0; i < kSteps.length; i++)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(children: [
+                  Icon(
+                    i < _progress.step || value >= 1
+                        ? Icons.check_circle_rounded
+                        : i == _progress.step
+                            ? Icons.downloading_rounded
+                            : Icons.circle_outlined,
+                    size: 20,
+                    color: i < _progress.step || value >= 1
+                        ? kGreen
+                        : i == _progress.step
+                            ? kAccent
+                            : kMuted,
+                  ),
+                  const SizedBox(width: 10),
+                  Text(kSteps[i]),
+                ]),
+              ),
+          ],
+        ),
+      ));
+
+  Widget _linkButton(IconData icon, String label, String url) => Expanded(
+        child: OutlinedButton(
+          onPressed: () => _link(url),
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size.fromHeight(76),
+            backgroundColor: kWhatsApp.withOpacity(0.08),
+            side: BorderSide(color: kWhatsApp.withOpacity(0.35)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, color: kWhatsApp),
+              const SizedBox(height: 6),
+              Text(label, textAlign: TextAlign.center),
+            ],
+          ),
+        ),
+      );
+
   Widget _home() {
-    final color = _running ? kGreen : kMuted;
-    final update = _local != null &&
-        _remote != null &&
-        _local!.tag != _remote!.tag;
+    final update =
+        _local != null && _remote != null && _local!.tag != _remote!.tag;
+    final up = _running ? (_stats['uptime'] as int? ?? 0) : 0;
+    final time = '${up ~/ 3600}h ${(up % 3600) ~/ 60}m ${up % 60}s';
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        _card(Column(
-          children: [
-            const SizedBox(height: 8),
-            Container(
-              width: 108,
-              height: 108,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: color.withOpacity(0.10),
-                border: Border.all(color: color.withOpacity(0.55), width: 2),
-              ),
-              child: Icon(Icons.smart_toy_rounded, size: 50, color: color),
-            ),
-            const SizedBox(height: 18),
-            Text(_running ? 'Activo' : 'Detenido',
-                style:
-                    const TextStyle(fontSize: 28, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 6),
-            Text(_status,
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: kMuted)),
-            if (_busy) ...[
-              const SizedBox(height: 16),
-              LinearProgressIndicator(
-                value: _progress,
-                minHeight: 6,
-                borderRadius: BorderRadius.circular(6),
-              ),
-            ],
-          ],
-        )),
+        _hero(),
         const SizedBox(height: 12),
-        Row(children: [
-          _version('Instalada', _local?.tag ?? '—'),
-          const SizedBox(width: 12),
-          _version('Disponible', _remote?.tag ?? '—'),
-        ]),
-        const SizedBox(height: 20),
-        FilledButton.icon(
-          onPressed: _busy || _local == null ? null : _toggle,
-          icon: Icon(_running ? Icons.stop_rounded : Icons.play_arrow_rounded),
-          label: Text(_running ? 'Detener bot' : 'Iniciar bot'),
-        ),
-        const SizedBox(height: 12),
-        OutlinedButton.icon(
-          onPressed: _busy || _running ? null : _install,
-          icon: const Icon(Icons.download_rounded),
-          label: Text(_local == null
-              ? 'Instalar programa'
-              : update
-                  ? 'Actualizar a ${_remote!.tag}'
-                  : 'Reinstalar programa'),
-        ),
-        if (_running)
-          const Padding(
-            padding: EdgeInsets.only(top: 10),
-            child: Text('Detén el bot para actualizarlo.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: kMuted, fontSize: 12)),
+        if (_busy)
+          _installCard()
+        else ...[
+          Row(children: [
+            _stat(Icons.timer_outlined, 'Tiempo activo',
+                _running ? time : '—'),
+            const SizedBox(width: 12),
+            _stat(Icons.memory_rounded, 'Memoria',
+                _running ? '${_stats['ram'] ?? 0} MB' : '—'),
+          ]),
+          const SizedBox(height: 12),
+          Row(children: [
+            _stat(Icons.inventory_2_outlined, 'Instalada', _local?.tag ?? '—'),
+            const SizedBox(width: 12),
+            _stat(Icons.cloud_outlined, 'Disponible', _remote?.tag ?? '—'),
+          ]),
+          const SizedBox(height: 20),
+          FilledButton.icon(
+            onPressed: _local == null ? null : _toggle,
+            icon:
+                Icon(_running ? Icons.stop_rounded : Icons.play_arrow_rounded),
+            label: Text(_running ? 'Detener bot' : 'Iniciar bot'),
           ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: _running ? null : _install,
+            icon: const Icon(Icons.download_rounded),
+            label: Text(_local == null
+                ? 'Instalar programa'
+                : update
+                    ? 'Actualizar a ${_remote!.tag}'
+                    : 'Reinstalar programa'),
+          ),
+        ],
+        const SizedBox(height: 24),
+        const Text('Comunidad y ayuda',
+            style: TextStyle(color: kMuted, fontSize: 13)),
+        const SizedBox(height: 10),
+        Row(children: [
+          _linkButton(
+              Icons.campaign_rounded, 'Canal de WhatsApp', kChannelUrl),
+          const SizedBox(width: 12),
+          _linkButton(
+              Icons.support_agent_rounded, 'Soporte en WhatsApp', kSupportUrl),
+        ]),
       ],
     );
   }
@@ -603,6 +799,14 @@ class _DashboardState extends State<BotDashboardScreen>
                         ),
                       ),
               ),
+            ),
+            const SizedBox(height: 10),
+            FilledButton.icon(
+              onPressed: _running ? _restart : null,
+              icon: const Icon(Icons.restart_alt_rounded),
+              label: const Text('Reiniciar bot'),
+              style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(44)),
             ),
             const SizedBox(height: 10),
             TextField(
