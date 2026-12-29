@@ -14,11 +14,51 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.system.Os
 import android.system.OsConstants
 import androidx.core.app.NotificationCompat
 import io.flutter.plugin.common.EventChannel
 import java.io.File
+
+object BotStats {
+    @Volatile var startedAt = 0L
+    @Volatile var restarts = 0
+    @Volatile var state = "Detenido"
+    @Volatile var lastLine = ""
+
+    fun track(line: String) {
+        if (line.contains("ONLINE")) state = "En línea"
+        else if (line.contains("Desconectado")) state = "Reconectando"
+        else if (line.contains("CÓDIGO DE VINCULACIÓN")) state = "Esperando vinculación"
+        val text = line.trim()
+        if (text.any { it.isLetterOrDigit() } && !text.startsWith("│")) lastLine = text.take(120)
+    }
+
+    fun ramMb(): Long {
+        var total = 0L
+        File("/proc").listFiles()?.forEach { dir ->
+            if (dir.name.toIntOrNull() == null) return@forEach
+            try {
+                if (!File(dir, "cmdline").readText().contains("index.js")) return@forEach
+                val rss = File(dir, "status").readLines().firstOrNull { it.startsWith("VmRSS:") }
+                total += rss?.filter { it.isDigit() }?.toLongOrNull() ?: 0L
+            } catch (_: Exception) {
+            }
+        }
+        return total / 1024
+    }
+
+    fun uptimeSeconds(): Long =
+        if (startedAt == 0L) 0L else (SystemClock.elapsedRealtime() - startedAt) / 1000
+
+    fun snapshot(): Map<String, Any> = mapOf(
+        "state" to state,
+        "uptime" to uptimeSeconds(),
+        "ram" to ramMb(),
+        "restarts" to restarts
+    )
+}
 
 object BotLogBus {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -28,6 +68,7 @@ object BotLogBus {
     fun emit(line: String) {
         val clean = line.replace(ansi, "")
         if (clean.isNotEmpty() && clean[0] in '\u2800'..'\u28FF') return
+        BotStats.track(clean)
         mainHandler.post {
             sink?.success(clean)
         }
@@ -41,6 +82,7 @@ class BotForegroundService : Service() {
         const val NOTIFICATION_ID = 4041
         const val ACTION_START = "com.dixbot.kiritibot.action.START"
         const val ACTION_STOP = "com.dixbot.kiritibot.action.STOP"
+        const val ACTION_RESTART = "com.dixbot.kiritibot.action.RESTART"
 
         const val EXTRA_RUNTIME_ROOT = "runtimeRoot"
         const val EXTRA_NODE_BINARY = "nodeBinary"
@@ -52,6 +94,23 @@ class BotForegroundService : Service() {
 
         @Volatile
         private var processRef: Process? = null
+
+        @Volatile
+        private var workerRef: Thread? = null
+
+        @Volatile
+        private var restartRequested = false
+
+        fun restart(): Boolean {
+            if (!isRunning) return false
+            restartRequested = true
+            BotStats.restarts++
+            BotStats.state = "Reiniciando"
+            BotLogBus.emit("[SUPERVISOR] Reiniciando el bot...")
+            val proc = processRef
+            if (proc != null) proc.destroy() else workerRef?.interrupt()
+            return true
+        }
 
         fun sendInput(text: String): Boolean {
             val proc = processRef ?: return false
@@ -69,6 +128,13 @@ class BotForegroundService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var workerThread: Thread? = null
+    private val ticker = object : Runnable {
+        override fun run() {
+            if (!isRunning) return
+            refreshNotification()
+            mainHandler.postDelayed(this, 2000L)
+        }
+    }
     @Volatile private var shouldRun = false
     @Volatile private var generation = 0
 
@@ -87,8 +153,13 @@ class BotForegroundService : Service() {
             return START_NOT_STICKY
         }
 
+        if (intent?.action == ACTION_RESTART) {
+            restart()
+            return START_NOT_STICKY
+        }
+
         createNotificationChannel()
-        startForegroundCompat("Iniciando sistema de automatización...")
+        startForegroundCompat()
         acquireWakeLock()
 
         val runtimeRoot = intent?.getStringExtra(EXTRA_RUNTIME_ROOT) ?: ""
@@ -97,13 +168,19 @@ class BotForegroundService : Service() {
         val dataDir = intent?.getStringExtra(EXTRA_DATA_DIR) ?: ""
 
         if (runtimeRoot.isNotEmpty() && !isRunning) {
+            BotStats.startedAt = SystemClock.elapsedRealtime()
+            BotStats.restarts = 0
+            BotStats.state = "Conectando"
+            BotStats.lastLine = ""
             launchSupervisor(runtimeRoot, nodeBinary, entry, dataDir)
+            mainHandler.removeCallbacks(ticker)
+            mainHandler.post(ticker)
         }
         return START_REDELIVER_INTENT
     }
 
-    private fun startForegroundCompat(text: String) {
-        val notification = buildNotification(text)
+    private fun startForegroundCompat() {
+        val notification = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(
                 NOTIFICATION_ID,
@@ -172,7 +249,7 @@ class BotForegroundService : Service() {
             var attempt = 0
             while (ready && shouldRun && id == generation) {
                 attempt++
-                updateNotification("Activo · Intento #$attempt (${entryFile.name})")
+                restartRequested = false
                 BotLogBus.emit("[SUPERVISOR] Arrancando ${entryFile.name}")
 
                 try {
@@ -207,19 +284,26 @@ class BotForegroundService : Service() {
                     val exitCode = proc.waitFor()
                     BotLogBus.emit("[SUPERVISOR] Proceso terminado con código $exitCode")
                 } catch (e: Exception) {
-                    if (shouldRun) {
+                    if (shouldRun && !restartRequested) {
                         BotLogBus.emit("[SUPERVISOR] Excepción: ${e.message}")
                     }
                 }
 
+                processRef = null
                 if (!shouldRun || id != generation) break
+                if (restartRequested) {
+                    attempt = 0
+                    continue
+                }
+                BotStats.state = "Reintentando"
+                BotStats.restarts++
                 val backoffMs = (attempt * 3000L).coerceAtMost(30000L)
-                updateNotification("Reconectando en ${backoffMs / 1000}s...")
                 BotLogBus.emit("[SUPERVISOR] Reintentando en ${backoffMs / 1000}s")
                 try {
                     Thread.sleep(backoffMs)
                 } catch (_: InterruptedException) {
-                    break
+                    if (!restartRequested) break
+                    attempt = 0
                 }
             }
 
@@ -230,6 +314,7 @@ class BotForegroundService : Service() {
         }
         thread.isDaemon = true
         workerThread = thread
+        workerRef = thread
         thread.start()
     }
 
@@ -238,6 +323,11 @@ class BotForegroundService : Service() {
         shouldRun = false
         isRunning = false
         generation++
+        mainHandler.removeCallbacks(ticker)
+        BotStats.startedAt = 0L
+        BotStats.state = "Detenido"
+        restartRequested = false
+        workerRef = null
         processRef?.destroy()
         processRef = null
         workerThread?.interrupt()
@@ -298,7 +388,7 @@ class BotForegroundService : Service() {
         }
     }
 
-    private fun buildNotification(text: String): Notification {
+    private fun buildNotification(): Notification {
         val openAppIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -319,23 +409,38 @@ class BotForegroundService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val restartIntent = Intent(this, BotForegroundService::class.java).apply {
+            action = ACTION_RESTART
+        }
+        val pendingRestart = PendingIntent.getService(
+            this,
+            2,
+            restartIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val up = BotStats.uptimeSeconds()
+        val time = String.format("%02d:%02d:%02d", up / 3600, (up % 3600) / 60, up % 60)
+        val summary = "Activo $time · ${BotStats.ramMb()} MB · Reinicios ${BotStats.restarts}"
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentTitle("dix-bot · Activo")
-            .setContentText(text)
+            .setSmallIcon(R.drawable.ic_stat)
+            .setColor(0xFFFF7A00.toInt())
+            .setContentTitle("dix-bot · ${BotStats.state}")
+            .setContentText(summary)
+            .setStyle(NotificationCompat.BigTextStyle().bigText("$summary\n${BotStats.lastLine}"))
             .setContentIntent(pendingOpen)
             .setOngoing(true)
+            .setShowWhen(false)
             .setOnlyAlertOnce(true)
+            .addAction(android.R.drawable.ic_popup_sync, "Reiniciar", pendingRestart)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Detener", pendingStop)
             .build()
     }
 
-    private fun updateNotification(text: String) {
-        mainHandler.post {
-            if (!isRunning) return@post
-            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            manager.notify(NOTIFICATION_ID, buildNotification(text))
-        }
+    private fun refreshNotification() {
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.notify(NOTIFICATION_ID, buildNotification())
     }
 
     override fun onDestroy() {
