@@ -9,7 +9,7 @@ on:
       - "pubspec.yaml"
       - ".github/workflows/build-apk.yml"
   release:
-    types: [published, created]
+    types: [published]
   workflow_dispatch:
     inputs:
       tag:
@@ -143,11 +143,68 @@ jobs:
             ${{ env.APK_NAME }}
             ${{ env.APK_NAME }}.sha256
 
-      - name: Attach APK to GitHub Release (if tag present)
+      - name: Attach APK to GitHub Release
         if: env.TAG_INPUT != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release view "${TAG_INPUT}" --repo "${{ github.repository }}" >/dev/null 2>&1 || \
-            gh release create "${TAG_INPUT}" --repo "${{ github.repository }}" --title "dix-bot ${TAG_INPUT}" --notes "APK de control para Kiriti-Bot-MD."
-          gh release upload "${TAG_INPUT}" "${APK_NAME}" "${APK_NAME}.sha256" --clobber --repo "${{ github.repository }}"
+          REPO="${{ github.repository }}"
+          TAG="${TAG_INPUT}"
+
+          FOUND=""
+          for i in 1 2 3 4 5 6; do
+            if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+              echo "Release $TAG encontrado"
+              FOUND="yes"
+              break
+            fi
+            echo "Esperando release $TAG (intento $i/6)..."
+            sleep 5
+          done
+
+          if [ -z "$FOUND" ]; then
+            echo "Creando release $TAG..."
+            gh release create "$TAG" --repo "$REPO" \
+              --title "dix-bot $TAG" \
+              --notes "APK de control para Kiriti-Bot-MD."
+          fi
+
+          echo "Subiendo ${APK_NAME} a release ${TAG}..."
+          gh release upload "$TAG" "${APK_NAME}" "${APK_NAME}.sha256" \
+            --clobber --repo "$REPO"
+          echo "APK subido correctamente"
+
+      - name: Cleanup old releases
+        if: env.TAG_INPUT != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          REPO="${{ github.repository }}"
+          TAG="${TAG_INPUT}"
+
+          mapfile -t RELEASES < <(
+            gh release list --repo "$REPO" --limit 100 \
+              --json tagName,createdAt \
+              --jq 'sort_by(.createdAt) | reverse | .[].tagName'
+          )
+
+          echo "Total de releases encontrados: ${#RELEASES[@]}"
+
+          INDEX=0
+          for REL_TAG in "${RELEASES[@]}"; do
+            if [ "$REL_TAG" = "$TAG" ]; then
+              echo "Conservando actual: $REL_TAG"
+              continue
+            fi
+            INDEX=$((INDEX+1))
+            if [ "$INDEX" -le 1 ]; then
+              echo "Conservando anterior: $REL_TAG"
+              continue
+            fi
+            echo "Eliminando release viejo: $REL_TAG"
+            gh release delete "$REL_TAG" --repo "$REPO" \
+              --yes --cleanup-tag \
+              || echo "No se pudo eliminar $REL_TAG"
+          done
+
+          echo "Limpieza completa. Solo quedan 2 releases."
