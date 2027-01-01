@@ -13,7 +13,7 @@ import 'package:path_provider/path_provider.dart';
 import 'file_explorer.dart';
 
 const String kManifestUrl =
-    'https://github.com/eliac-d/dix-bot/releases/latest/download/latest.json';
+    'https://github.com/eliac-d/Kiriti-Bot-MD/releases/latest/download/latest.json';
 
 const kBg = Color(0xFF09090B);
 const kSurface = Color(0xFF131316);
