@@ -122,18 +122,29 @@ jobs:
           "$BUILD_TOOLS/apksigner" verify --print-certs "$APK" | tee /tmp/certs.txt
           if grep -q "Android Debug" /tmp/certs.txt; then exit 1; fi
 
-      - name: Prepare APK artifact name
+      # ---------- NUEVO: decide tag y nombre del APK ----------
+      - name: Determine release tag and APK name
         run: |
-          TAG_INPUT="${{ github.event.release.tag_name || inputs.tag }}"
-          if [ -n "$TAG_INPUT" ]; then
-            APK_NAME="dix-bot-kiriti-${TAG_INPUT}-arm64-v8a.apk"
+          if [ -n "${{ github.event.release.tag_name }}" ]; then
+            TAG="${{ github.event.release.tag_name }}"
+          elif [ -n "${{ inputs.tag }}" ]; then
+            TAG="${{ inputs.tag }}"
           else
-            APK_NAME="dix-bot-kiriti-latest-arm64-v8a.apk"
+            # push a main sin tag → usamos el tag estable "latest"
+            TAG="latest"
           fi
+
+          if [ "$TAG" = "latest" ]; then
+            APK_NAME="dix-bot-kiriti-latest-arm64-v8a.apk"
+          else
+            APK_NAME="dix-bot-kiriti-${TAG}-arm64-v8a.apk"
+          fi
+
           cp build/app/outputs/flutter-apk/app-release.apk "${APK_NAME}"
           sha256sum "${APK_NAME}" > "${APK_NAME}.sha256"
+
+          echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
           echo "APK_NAME=${APK_NAME}" >> "$GITHUB_ENV"
-          echo "TAG_INPUT=${TAG_INPUT}" >> "$GITHUB_ENV"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -143,18 +154,17 @@ jobs:
             ${{ env.APK_NAME }}
             ${{ env.APK_NAME }}.sha256
 
-      - name: Attach APK to GitHub Release
-        if: env.TAG_INPUT != ''
+      # ---------- NUEVO: SIEMPRE crear/actualizar el Release ----------
+      - name: Publish APK to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           REPO="${{ github.repository }}"
-          TAG="${TAG_INPUT}"
+          TAG="${RELEASE_TAG}"
 
           FOUND=""
           for i in 1 2 3 4 5 6; do
             if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
-              echo "Release $TAG encontrado"
               FOUND="yes"
               break
             fi
@@ -163,10 +173,15 @@ jobs:
           done
 
           if [ -z "$FOUND" ]; then
-            echo "Creando release $TAG..."
-            gh release create "$TAG" --repo "$REPO" \
-              --title "dix-bot $TAG" \
-              --notes "APK de control para Kiriti-Bot-MD."
+            if [ "$TAG" = "latest" ]; then
+              gh release create "$TAG" --repo "$REPO" \
+                --title "dix-bot · latest (build automático)" \
+                --notes "APK más reciente de Kiriti-Bot-MD. Se actualiza automáticamente con cada push a \`main\`. Descarga directa siempre en la misma URL."
+            else
+              gh release create "$TAG" --repo "$REPO" \
+                --title "dix-bot $TAG" \
+                --notes "APK de control para Kiriti-Bot-MD."
+            fi
           fi
 
           echo "Subiendo ${APK_NAME} a release ${TAG}..."
@@ -174,13 +189,25 @@ jobs:
             --clobber --repo "$REPO"
           echo "APK subido correctamente"
 
+      # ---------- NUEVO: URL estática en el log ----------
+      - name: Show static download URL
+        run: |
+          REPO="${{ github.repository }}"
+          echo "============================================================"
+          echo "URL ESTÁTICA DE DESCARGA (siempre el último APK):"
+          echo "https://github.com/${REPO}/releases/download/${RELEASE_TAG}/${APK_NAME}"
+          echo ""
+          echo "SHA256:"
+          echo "https://github.com/${REPO}/releases/download/${RELEASE_TAG}/${APK_NAME}.sha256"
+          echo "============================================================"
+
+      # ---------- Limpieza: preservar "latest" y el actual + 1 anterior ----------
       - name: Cleanup old releases
-        if: env.TAG_INPUT != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           REPO="${{ github.repository }}"
-          TAG="${TAG_INPUT}"
+          CURRENT="${RELEASE_TAG}"
 
           mapfile -t RELEASES < <(
             gh release list --repo "$REPO" --limit 100 \
@@ -190,15 +217,19 @@ jobs:
 
           echo "Total de releases encontrados: ${#RELEASES[@]}"
 
-          INDEX=0
+          VERSIONED_KEPT=0
           for REL_TAG in "${RELEASES[@]}"; do
-            if [ "$REL_TAG" = "$TAG" ]; then
+            if [ "$REL_TAG" = "latest" ]; then
+              echo "Conservando: latest"
+              continue
+            fi
+            if [ "$REL_TAG" = "$CURRENT" ]; then
               echo "Conservando actual: $REL_TAG"
               continue
             fi
-            INDEX=$((INDEX+1))
-            if [ "$INDEX" -le 1 ]; then
+            if [ "$VERSIONED_KEPT" -lt 1 ]; then
               echo "Conservando anterior: $REL_TAG"
+              VERSIONED_KEPT=$((VERSIONED_KEPT+1))
               continue
             fi
             echo "Eliminando release viejo: $REL_TAG"
@@ -207,4 +238,4 @@ jobs:
               || echo "No se pudo eliminar $REL_TAG"
           done
 
-          echo "Limpieza completa. Solo quedan 2 releases."
+          echo "Limpieza completa."
