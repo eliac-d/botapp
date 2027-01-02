@@ -1,4 +1,4 @@
-name: Build Kiriti-Bot-MD APK (dix-bot)
+name: Build Kirito-Bot-MD APK (dix-bot)
 
 on:
   push:
