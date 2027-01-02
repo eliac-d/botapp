@@ -122,29 +122,28 @@ jobs:
           "$BUILD_TOOLS/apksigner" verify --print-certs "$APK" | tee /tmp/certs.txt
           if grep -q "Android Debug" /tmp/certs.txt; then exit 1; fi
 
-      # ---------- NUEVO: decide tag y nombre del APK ----------
+      # ---------- Tag y nombre del APK ----------
       - name: Determine release tag and APK name
         run: |
+          VERSION="$(grep -E '^version:' pubspec.yaml | sed -E 's/version:[[:space:]]*//; s/\+.*//')"
           if [ -n "${{ github.event.release.tag_name }}" ]; then
             TAG="${{ github.event.release.tag_name }}"
           elif [ -n "${{ inputs.tag }}" ]; then
             TAG="${{ inputs.tag }}"
           else
-            # push a main sin tag → usamos el tag estable "latest"
-            TAG="latest"
+            # Cada push a main crea un lanzamiento nuevo con su propio tag
+            TAG="v${VERSION}-build.${{ github.run_number }}"
           fi
 
-          if [ "$TAG" = "latest" ]; then
-            APK_NAME="kirito-bot-md-latest-arm64-v8a.apk"
-          else
-            APK_NAME="kirito-bot-md-${TAG}-arm64-v8a.apk"
-          fi
+          # Nombre fijo: la URL /releases/latest/download/<nombre> siempre apunta al más reciente
+          APK_NAME="kirito-bot-md-arm64-v8a.apk"
 
           cp build/app/outputs/flutter-apk/app-release.apk "${APK_NAME}"
           sha256sum "${APK_NAME}" > "${APK_NAME}.sha256"
 
           echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
           echo "APK_NAME=${APK_NAME}" >> "$GITHUB_ENV"
+          echo "APP_VERSION=${VERSION}" >> "$GITHUB_ENV"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -154,54 +153,55 @@ jobs:
             ${{ env.APK_NAME }}
             ${{ env.APK_NAME }}.sha256
 
-      # ---------- NUEVO: SIEMPRE crear/actualizar el Release ----------
+      # ---------- Crear un lanzamiento nuevo por cada versión ----------
       - name: Publish APK to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
         run: |
           REPO="${{ github.repository }}"
           TAG="${RELEASE_TAG}"
+          SHORT_SHA="$(git rev-parse --short HEAD)"
 
-          FOUND=""
-          for i in 1 2 3 4 5 6; do
-            if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
-              FOUND="yes"
-              break
-            fi
-            echo "Esperando release $TAG (intento $i/6)..."
-            sleep 5
-          done
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            # Lanzamiento creado a mano (evento release o tag manual): solo adjuntar el APK
+            gh release upload "$TAG" "${APK_NAME}" "${APK_NAME}.sha256" --clobber --repo "$REPO"
+          else
+            NOTES_FILE="$(mktemp)"
+            {
+              echo "APK de control para Kirito-Bot MD."
+              echo ""
+              echo "- Versión: ${APP_VERSION} (build ${{ github.run_number }})"
+              echo "- Commit: ${SHORT_SHA}"
+              if [ -n "${COMMIT_MSG}" ]; then
+                echo ""
+                echo "### Cambios"
+                echo "${COMMIT_MSG}" | head -n 1
+              fi
+            } > "$NOTES_FILE"
 
-          if [ -z "$FOUND" ]; then
-            if [ "$TAG" = "latest" ]; then
-              gh release create "$TAG" --repo "$REPO" \
-                --title "Kirito-Bot MD · latest (build automático)" \
-                --notes "APK más reciente de Kirito-Bot MD. Se actualiza automáticamente con cada push a \`main\`. Descarga directa siempre en la misma URL."
-            else
-              gh release create "$TAG" --repo "$REPO" \
-                --title "Kirito-Bot MD $TAG" \
-                --notes "APK de control para Kirito-Bot MD."
-            fi
+            gh release create "$TAG" "${APK_NAME}" "${APK_NAME}.sha256" \
+              --repo "$REPO" \
+              --target "${{ github.sha }}" \
+              --title "Kirito-Bot MD ${TAG}" \
+              --notes-file "$NOTES_FILE" \
+              --latest
           fi
+          echo "APK publicado en el lanzamiento ${TAG}"
 
-          echo "Subiendo ${APK_NAME} a release ${TAG}..."
-          gh release upload "$TAG" "${APK_NAME}" "${APK_NAME}.sha256" \
-            --clobber --repo "$REPO"
-          echo "APK subido correctamente"
-
-      # ---------- NUEVO: URL estática en el log ----------
+      # ---------- URL estática en el log ----------
       - name: Show static download URL
         run: |
           REPO="${{ github.repository }}"
           echo "============================================================"
           echo "URL ESTÁTICA DE DESCARGA (siempre el último APK):"
-          echo "https://github.com/${REPO}/releases/download/${RELEASE_TAG}/${APK_NAME}"
+          echo "https://github.com/${REPO}/releases/latest/download/${APK_NAME}"
           echo ""
-          echo "SHA256:"
-          echo "https://github.com/${REPO}/releases/download/${RELEASE_TAG}/${APK_NAME}.sha256"
+          echo "Este lanzamiento (${RELEASE_TAG}):"
+          echo "https://github.com/${REPO}/releases/download/${RELEASE_TAG}/${APK_NAME}"
           echo "============================================================"
 
-      # ---------- Limpieza: preservar "latest" y el actual + 1 anterior ----------
+      # ---------- Limpieza: conservar el actual + 1 anterior ----------
       - name: Cleanup old releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -219,10 +219,6 @@ jobs:
 
           VERSIONED_KEPT=0
           for REL_TAG in "${RELEASES[@]}"; do
-            if [ "$REL_TAG" = "latest" ]; then
-              echo "Conservando: latest"
-              continue
-            fi
             if [ "$REL_TAG" = "$CURRENT" ]; then
               echo "Conservando actual: $REL_TAG"
               continue
