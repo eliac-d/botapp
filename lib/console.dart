@@ -12,7 +12,7 @@ class BotConsoleBar extends StatefulWidget {
 }
 
 class _BotConsoleBarState extends State<BotConsoleBar> {
-  static const MethodChannel _channel = MethodChannel('dix.bot/runtime');
+  static const MethodChannel _channel = MethodChannel('kirito.bot/runtime');
   final TextEditingController _input = TextEditingController();
 
   @override

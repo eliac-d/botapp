@@ -1,4 +1,4 @@
-package com.dixbot.kiritibot
+package com.kiritobot.app
 
 import android.Manifest
 import android.content.Context
@@ -16,8 +16,8 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
-    private val runtimeChannelName = "dix.bot/runtime"
-    private val logChannelName = "dix.bot/logs"
+    private val runtimeChannelName = "kirito.bot/runtime"
+    private val logChannelName = "kirito.bot/logs"
     private val notifReqCode = 9001
 
     private var pendingPermissionResult: MethodChannel.Result? = null

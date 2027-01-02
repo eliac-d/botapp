@@ -1,4 +1,4 @@
-package com.dixbot.kiritibot
+package com.kiritobot.app
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -78,11 +78,11 @@ object BotLogBus {
 class BotForegroundService : Service() {
 
     companion object {
-        const val CHANNEL_ID = "dix_bot_persistent_channel"
+        const val CHANNEL_ID = "kirito_bot_persistent_channel"
         const val NOTIFICATION_ID = 4041
-        const val ACTION_START = "com.dixbot.kiritibot.action.START"
-        const val ACTION_STOP = "com.dixbot.kiritibot.action.STOP"
-        const val ACTION_RESTART = "com.dixbot.kiritibot.action.RESTART"
+        const val ACTION_START = "com.kiritobot.app.action.START"
+        const val ACTION_STOP = "com.kiritobot.app.action.STOP"
+        const val ACTION_RESTART = "com.kiritobot.app.action.RESTART"
 
         const val EXTRA_RUNTIME_ROOT = "runtimeRoot"
         const val EXTRA_NODE_BINARY = "nodeBinary"
@@ -340,7 +340,7 @@ class BotForegroundService : Service() {
         if (wifiLock?.isHeld == true) return
         val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
         @Suppress("DEPRECATION")
-        wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "DixBot::WifiLock").apply {
+        wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "KiritoBot::WifiLock").apply {
             setReferenceCounted(false)
             acquire()
         }
@@ -350,7 +350,7 @@ class BotForegroundService : Service() {
         acquireWifiLock()
         if (wakeLock?.isHeld == true) return
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DixBot::WakeLock").apply {
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KiritoBot::WakeLock").apply {
             setReferenceCounted(false)
             acquire()
         }
@@ -377,7 +377,7 @@ class BotForegroundService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "dix-bot Persistente",
+                "Kirito-Bot MD Persistente",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
                 description = "Mantiene activo el servicio en primer plano del bot."
@@ -426,7 +426,7 @@ class BotForegroundService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat)
             .setColor(0xFFFF7A00.toInt())
-            .setContentTitle("dix-bot · ${BotStats.state}")
+            .setContentTitle("Kirito-Bot MD · ${BotStats.state}")
             .setContentText(summary)
             .setStyle(NotificationCompat.BigTextStyle().bigText("$summary\n${BotStats.lastLine}"))
             .setContentIntent(pendingOpen)

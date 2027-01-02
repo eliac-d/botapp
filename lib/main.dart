@@ -13,7 +13,7 @@ import 'package:path_provider/path_provider.dart';
 import 'file_explorer.dart';
 
 const String kManifestUrl =
-    'https://github.com/eliac-d/Kiriti-Bot-MD/releases/latest/download/latest.json';
+    'https://github.com/eliac-d/kirito-Bot-MD/releases/latest/download/latest.json';
 
 const kBg = Color(0xFF09090B);
 const kSurface = Color(0xFF131316);
@@ -24,7 +24,7 @@ const kGreen = Color(0xFF3DDC97);
 const kWhatsApp = Color(0xFF25D366);
 const kChannelUrl = 'https://whatsapp.com/channel/0029VbC195k9xVJWUtGQ2m29';
 const kSupportUrl =
-    'https://wa.me/50432955554?text=Hola%2C%20necesito%20soporte%20con%20dix-bot';
+    'https://wa.me/50432955554?text=Hola%2C%20necesito%20soporte%20con%20Kirito-Bot%20MD';
 const kSteps = ['Descarga', 'Verificación', 'Descompresión', 'Instalación'];
 
 class InstallProgress {
@@ -39,18 +39,18 @@ String megabytes(int bytes) => (bytes / 1048576).toStringAsFixed(1);
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const KiritiBotApp());
+  runApp(const KiritoBotApp());
 }
 
-class KiritiBotApp extends StatelessWidget {
-  const KiritiBotApp({super.key});
+class KiritoBotApp extends StatelessWidget {
+  const KiritoBotApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     final shape =
         RoundedRectangleBorder(borderRadius: BorderRadius.circular(16));
     return MaterialApp(
-      title: 'Kiriti-Bot-MD',
+      title: 'Kirito-Bot MD',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,
@@ -104,8 +104,8 @@ class BotRelease {
 }
 
 class Bridge {
-  static const _method = MethodChannel('dix.bot/runtime');
-  static const _events = EventChannel('dix.bot/logs');
+  static const _method = MethodChannel('kirito.bot/runtime');
+  static const _events = EventChannel('kirito.bot/logs');
 
   Stream<String> logs() => _events
       .receiveBroadcastStream()
@@ -160,7 +160,7 @@ Future<void> extractBundle(String tar, String target, SendPort port) =>
 class Installer {
   Future<String> basePath() async {
     final support = await getApplicationSupportDirectory();
-    final dir = Directory('${support.path}/kiriti_bot');
+    final dir = Directory('${support.path}/kirito_bot');
     await dir.create(recursive: true);
     return dir.path;
   }
@@ -432,7 +432,7 @@ class _DashboardState extends State<BotDashboardScreen>
           content: const ListTile(
             contentPadding: EdgeInsets.zero,
             leading: Icon(Icons.smart_toy_outlined, color: kAccent),
-            title: Text('dix-bot · Activo'),
+            title: Text('Kirito-Bot MD · Activo'),
             subtitle: Text('Así se verá mientras el bot esté encendido.'),
           ),
           actions: [
@@ -513,7 +513,7 @@ class _DashboardState extends State<BotDashboardScreen>
 
   @override
   Widget build(BuildContext context) {
-    const titles = ['Kiriti-Bot-MD', 'Consola', 'Archivos', 'Ajustes'];
+    const titles = ['Kirito-Bot MD', 'Consola', 'Archivos', 'Ajustes'];
     return Scaffold(
       appBar: AppBar(
         title: Text(titles[_tab],
@@ -620,7 +620,7 @@ class _DashboardState extends State<BotDashboardScreen>
           Row(children: [
             Icon(Icons.circle, size: 10, color: color),
             const SizedBox(width: 8),
-            const Text('DIX SYSTEM',
+            const Text('KIRITO SYSTEM',
                 style: TextStyle(
                     color: kMuted, fontSize: 12, letterSpacing: 3)),
           ]),

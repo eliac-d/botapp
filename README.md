@@ -1,6 +1,6 @@
 <div align="center">
 
-# Kirito-Bot-MD para Android
+# Kirito-Bot MD para Android
 
 **Tu propio bot de WhatsApp, ejecutándose en tu teléfono**
 
@@ -14,7 +14,7 @@ Sin Termux, sin comandos de instalación y sin pagar un servidor.
 </div>
 
 > [!NOTE]
-> La aplicación está en fase de pruebas. El APK se publicará en la sección de descargas cuando esté listo. Puede aparecer con el nombre **dix-bot** en algunas pantallas: es la app para **Kirito-Bot-MD**.
+> La aplicación está en fase de pruebas. El APK se publicará en la sección de descargas cuando esté listo. Es la app oficial de control para **Kirito-Bot MD**.
 
 ---
 
@@ -62,7 +62,7 @@ La app no solicita acceso a tus contactos, cámara, micrófono, ubicación, SMS 
 
 Android puede cerrar aplicaciones para ahorrar energía. Para evitarlo:
 
-1. Entra a **Ajustes → Aplicaciones → Kiriti-Bot-MD → Batería**.
+1. Entra a **Ajustes → Aplicaciones → Kirito-Bot MD → Batería**.
 2. Elige **Sin restricciones**.
 3. En marcas como Xiaomi, Huawei, Oppo o Vivo, activa también el **inicio automático** si aparece.
 
@@ -74,7 +74,7 @@ Los nombres de los menús cambian según el teléfono.
 - **Consume batería y datos**, porque permanece activo.
 - **Si desinstalas la app o borras sus datos**, perderás la sesión y los datos del bot.
 - **Protege tu clave y tu sesión.** No compartas capturas de la consola con tu clave o código de vinculación.
-- Kirito-Bot-MD no está afiliado a Meta ni a WhatsApp. Usa el bot sin spam; WhatsApp puede restringir números que incumplan sus términos.
+- Kirito-Bot MD no está afiliado a Meta ni a WhatsApp. Usa el bot sin spam; WhatsApp puede restringir números que incumplan sus términos.
 
 ## API de DixHub
 
@@ -92,7 +92,7 @@ Las búsquedas y descargas multimedia usan la API de [DixHub.one](https://dixhub
 
 ```mermaid
 flowchart TD
-    A[App Flutter] --> B[Consulta latest.json en Kirito-Bot-MD]
+    A[App Flutter] --> B[Consulta latest.json en Kirito-Bot MD]
     B --> C[Descarga el paquete con Node.js y el bot]
     C --> D[Verifica SHA-256 y descomprime]
     D --> E[Servicio de Android ejecuta Node.js]
@@ -100,7 +100,7 @@ flowchart TD
     E --> G[API de DixHub]
 ```
 
-El APK es el panel de control. El bot y Node.js se descargan aparte desde los lanzamientos de [Kirito-Bot-MD](https://github.com/eliac-d/Kirito-Bot-MD), así se puede actualizar el bot sin reinstalar la app.
+El APK es el panel de control. El bot y Node.js se descargan aparte desde los lanzamientos de [Kirito-Bot MD](https://github.com/eliac-d/kirito-Bot-MD), así se puede actualizar el bot sin reinstalar la app.
 
 Un servicio en primer plano ejecuta el bot y lo reinicia si se cierra. La sesión y la base de datos se guardan fuera de la carpeta del programa para conservarlas al actualizar.
 
@@ -111,8 +111,8 @@ Un servicio en primer plano ejecuta el bot y lo reinicia si se cierra. La sesió
 | `lib/main.dart` | Pantallas, instalación y actualizaciones |
 | `lib/console.dart` | Consola |
 | `lib/file_explorer.dart` | Explorador de archivos |
-| `.../kiritibot/MainActivity.kt` | Comunicación entre Flutter y Android |
-| `.../kiritibot/BotForegroundService.kt` | Ejecución del bot en segundo plano |
+| `.../kiritobot/MainActivity.kt` | Comunicación entre Flutter y Android |
+| `.../kiritobot/BotForegroundService.kt` | Ejecución del bot en segundo plano |
 | `.github/workflows/build-apk.yml` | Compilación y firma del APK |
 
 ### Crear tu propio APK con GitHub Actions
@@ -135,7 +135,7 @@ base64 -w 0 upload-keystore.jks
 | `KEY_ALIAS` | `upload` |
 | `KEY_PASSWORD` | Contraseña del alias |
 
-**4.** Entra a **Actions → Build Kirito-Bot-MD APK → Run workflow**. Escribe un tag, por ejemplo `v1.0.0`, para publicar el APK en tus lanzamientos.
+**4.** Entra a **Actions → Build Kirito-Bot MD APK → Run workflow**. Escribe un tag, por ejemplo `v1.0.0`, para publicar el APK en tus lanzamientos.
 
 Guarda tu archivo `.jks` y no lo subas al repositorio. Si lo pierdes, los usuarios tendrán que desinstalar la app para instalar una versión nueva.
 
@@ -146,9 +146,9 @@ Necesitas Flutter 3.24.5, Java 17 y el SDK de Android.
 ```bash
 git clone https://github.com/eliac-d/botapp.git
 cd botapp
-flutter create --platforms=android --org com.dixbot --project-name dix_bot .
+flutter create --platforms=android --org com.kiritobot --project-name kirito_bot .
 git checkout -- android lib pubspec.yaml
-rm -rf android/app/src/main/kotlin/com/dixbot/dix_bot android/app/build.gradle.kts
+rm -rf android/app/src/main/kotlin/com/kiritobot/kirito_bot android/app/build.gradle.kts
 ```
 
 Copia tu llave a `android/app/upload-keystore.jks` y crea `android/key.properties`:

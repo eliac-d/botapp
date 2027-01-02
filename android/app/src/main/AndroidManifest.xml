@@ -7,7 +7,7 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <application
-        android:label="kirito-Bot MD"
+        android:label="Kirito-Bot MD"
         android:name="${applicationName}"
         android:icon="@drawable/ic_app"
         android:extractNativeLibs="true">

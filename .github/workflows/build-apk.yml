@@ -1,4 +1,4 @@
-name: Build Kirito-Bot-MD APK (dix-bot)
+name: Build Kirito-Bot MD APK
 
 on:
   push:
@@ -87,26 +87,26 @@ jobs:
 
       - name: Restore Android v2 scaffolding and verify Kotlin sources
         run: |
-          mkdir -p /tmp/dixbot_keep/kotlin
-          cp -R android/app/src/main/kotlin/com/dixbot/kiritibot/. /tmp/dixbot_keep/kotlin/
-          cp android/app/src/main/AndroidManifest.xml /tmp/dixbot_keep/AndroidManifest.xml
-          cp android/app/build.gradle /tmp/dixbot_keep/build.gradle
+          mkdir -p /tmp/kiritobot_keep/kotlin
+          cp -R android/app/src/main/kotlin/com/kiritobot/app/. /tmp/kiritobot_keep/kotlin/
+          cp android/app/src/main/AndroidManifest.xml /tmp/kiritobot_keep/AndroidManifest.xml
+          cp android/app/build.gradle /tmp/kiritobot_keep/build.gradle
 
-          flutter create --platforms=android --org com.dixbot --project-name dix_bot .
+          flutter create --platforms=android --org com.kiritobot --project-name kirito_bot .
 
-          rm -rf android/app/src/main/kotlin/com/dixbot/dix_bot
+          rm -rf android/app/src/main/kotlin/com/kiritobot/kirito_bot
           rm -rf android/app/src/main/kotlin/com/dixlat
           rm -f android/app/build.gradle.kts
 
-          mkdir -p android/app/src/main/kotlin/com/dixbot/kiritibot
-          cp -R /tmp/dixbot_keep/kotlin/. android/app/src/main/kotlin/com/dixbot/kiritibot/
-          cp /tmp/dixbot_keep/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
-          cp /tmp/dixbot_keep/build.gradle android/app/build.gradle
+          mkdir -p android/app/src/main/kotlin/com/kiritobot/app
+          cp -R /tmp/kiritobot_keep/kotlin/. android/app/src/main/kotlin/com/kiritobot/app/
+          cp /tmp/kiritobot_keep/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+          cp /tmp/kiritobot_keep/build.gradle android/app/build.gradle
 
-          KT_DIR="android/app/src/main/kotlin/com/dixbot/kiritibot"
+          KT_DIR="android/app/src/main/kotlin/com/kiritobot/app"
           test -f "${KT_DIR}/MainActivity.kt"
           test -f "${KT_DIR}/BotForegroundService.kt"
-          grep -q "dix.bot/runtime" "${KT_DIR}/MainActivity.kt"
+          grep -q "kirito.bot/runtime" "${KT_DIR}/MainActivity.kt"
 
       - name: Install Flutter dependencies
         run: flutter pub get
@@ -118,7 +118,7 @@ jobs:
         run: |
           APK="build/app/outputs/flutter-apk/app-release.apk"
           BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n1)"
-          "$BUILD_TOOLS/aapt" dump badging "$APK" | grep "package: name='com.dixbot.kiritibot'"
+          "$BUILD_TOOLS/aapt" dump badging "$APK" | grep "package: name='com.kiritobot.app'"
           "$BUILD_TOOLS/apksigner" verify --print-certs "$APK" | tee /tmp/certs.txt
           if grep -q "Android Debug" /tmp/certs.txt; then exit 1; fi
 
@@ -135,9 +135,9 @@ jobs:
           fi
 
           if [ "$TAG" = "latest" ]; then
-            APK_NAME="dix-bot-kiriti-latest-arm64-v8a.apk"
+            APK_NAME="kirito-bot-md-latest-arm64-v8a.apk"
           else
-            APK_NAME="dix-bot-kiriti-${TAG}-arm64-v8a.apk"
+            APK_NAME="kirito-bot-md-${TAG}-arm64-v8a.apk"
           fi
 
           cp build/app/outputs/flutter-apk/app-release.apk "${APK_NAME}"
@@ -149,7 +149,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: dix-bot-apk-arm64
+          name: kirito-bot-md-apk-arm64
           path: |
             ${{ env.APK_NAME }}
             ${{ env.APK_NAME }}.sha256
@@ -175,12 +175,12 @@ jobs:
           if [ -z "$FOUND" ]; then
             if [ "$TAG" = "latest" ]; then
               gh release create "$TAG" --repo "$REPO" \
-                --title "dix-bot · latest (build automático)" \
-                --notes "APK más reciente de Kiriti-Bot-MD. Se actualiza automáticamente con cada push a \`main\`. Descarga directa siempre en la misma URL."
+                --title "Kirito-Bot MD · latest (build automático)" \
+                --notes "APK más reciente de Kirito-Bot MD. Se actualiza automáticamente con cada push a \`main\`. Descarga directa siempre en la misma URL."
             else
               gh release create "$TAG" --repo "$REPO" \
-                --title "dix-bot $TAG" \
-                --notes "APK de control para Kiriti-Bot-MD."
+                --title "Kirito-Bot MD $TAG" \
+                --notes "APK de control para Kirito-Bot MD."
             fi
           fi
 

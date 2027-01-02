@@ -115,7 +115,7 @@ class _FileExplorerState extends State<FileExplorer> {
 
   Future<void> _load() async {
     final support = await getApplicationSupportDirectory();
-    _base = '${support.path}/kiriti_bot';
+    _base = '${support.path}/kirito_bot';
     var dir = Directory(_rel.isEmpty ? _root : '$_root/$_rel');
     if (!await dir.exists()) {
       _rel = '';

@@ -1,5 +1,5 @@
-name: kiriti_bot_controller
-description: Controlador e instalador local para Kiriti-Bot-MD en Android.
+name: kirito_bot_controller
+description: Controlador e instalador local para Kirito-Bot MD en Android.
 publish_to: "none"
 version: 1.0.0+1
 
